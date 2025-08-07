@@ -1,0 +1,264 @@
+static char *_IDFUENTE="@(#) cfacal /net/soft_desa/recaudacion/raut/raut_genera/fuentes/11764/rollback_genera.pc 08-10-01 01-03-02 15:09:11 /net/soft_desa/recaudacion/raut/raut_genera/fuentes/11764";
+/**********************************************************************/ 
+/*------------------- General Information ----------------------------*/ 
+/*                                                                    */ 
+/* Source File Name :                                                 */ 
+/* Project      : BPS                                                 */ 
+/* Module       : rollback_genera.pc                                  */ 
+/* Release      : 1.0                                                 */ 
+/* Author       : Carla Facal                                         */ 
+/* Date         : Jueves 28 de febrero de 2002                        */ 
+/* Purpose      :                                                     */ 
+/*                                                                    */ 
+/* ------------------ Technical Information ------------------------- */ 
+/*                                                                    */ 
+/* PreCompiler      : Pro*C/C++: Release 2.2.4.0.0                    */ 
+/* Compiler         :                                                 */ 
+/*                                                                    */ 
+/* ------------------------ Contents -------------------------------- */ 
+/*                                                                    */ 
+/* ------------------------ History --------------------------------- */ 
+/*                                                                    */ 
+/* History of changes   : (SSAs)                                      */ 
+/*                                                                    */ 
+/*    Date    Author               Description                        */ 
+/*  --------  -------------------- ---------------------------------- */      
+/* 28/02/2002 Carla Facal          Rollback de genera nomaut          */      
+/**********************************************************************/      
+#include <stdio.h>
+#include <string.h>
+#include "bps_proc.h"
+
+#define CANT_PARAM_EXE 1
+#define HAGO_COMMIT 1000
+
+void msg_err_salida();
+int efectuar_commit(char *modulo, char *func, char *desc_error );
+
+char fecha_global_proceso[LEN_FECHA];
+
+int main ()
+{
+  int error= FALSE;
+  char causa_err[100];
+  long cant_borradas_almatemp=0, cant_borradas_err=0, cant_borradas=0;
+  long empna_id, id_envio;
+  int resultado = 1;
+  char estado[2];
+  short i_id_envio;
+
+ OracleConect("","");
+ SQLIgnoreErrors();
+
+ strcpy(fecha_global_proceso, FechaHoy());
+
+
+printf("\n\n\n\n");
+printf("-----------------------------------------------------------------\n");
+printf("COMIENZO PROCESO ROLLBACK GENERA NOMAUT        \n");
+printf("-----------------------------------------------------------------\n");
+                                                                     
+/* Se crea el cursor para los reg. de emp_nomaut */          
+EXEC SQL DECLARE c_emp_nomaut CURSOR FOR
+  SELECT EMPNA_ID,
+         ID_ENVIO,
+         ESTADO
+  FROM EMPRESAS_NOMAUT
+  WHERE (origen_migracion = 'O' OR origen_migracion = 'D') AND
+        ESTADO in ('G','R')
+  ORDER BY
+       TIT_COD_CAJA   ASC,
+       TIT_NRO_INT_EMP ASC,
+       TIT_NRO_INT_CONTR ASC,
+       ANIO_MES_DESDE ASC;
+
+  EXEC SQL OPEN c_emp_nomaut;
+  if ( SQLGetError() != SQL_OK )
+  {
+      ErrorLog ( "rollback_genera", "main", OPEN_ERR,
+                 "Error abriendo el cursor c_emp_nomaut para EMPRESAS_NOMAUT");
+      error = TRUE;
+      msg_err_salida();
+      return error;
+  }
+       
+
+for(;;) /*Para cada empresa a eliminar...*/                          
+{
+  estado[0]='\0'; 
+  EXEC SQL FETCH c_emp_nomaut INTO :empna_id, :id_envio:i_id_envio, :estado;
+
+  if ( SQLGetError() < 0 ) {
+        ErrorLog ( "rollback_genera", " main ", FETCH_ERR,
+                " Error haciendo fetch en c_emp_nomaut " );
+        error = TRUE;
+        msg_err_salida();
+        return error;
+  }
+
+  if ( SQLGetError() == NOT_FOUND )
+     break;
+
+
+  PoneNull(estado, 1);
+
+printf("----------------------------------------------------\n");
+printf("empna_id [%d]\n",empna_id);
+printf("id_envio [%d]\n",id_envio);
+printf("estado [%s]\n",estado);
+printf("----------------------------------------------------\n");
+
+ if (*estado == 'G')
+ {
+
+   EXEC SQL                      
+     UPDATE empresas_nomaut      
+     SET id_envio = NULL           
+     WHERE EMPNA_ID = :empna_id ;
+
+   if ( SQLGetError() < SQL_OK ) {                                              
+     sprintf(causa_err,                                                         
+     "update (OK) empresas_nomaut Empna_id[%ld] Id_Envio[%ld]",
+     empna_id, id_envio);
+     ErrorLog("rollback_genera"," main ",UPDATE_ERR,causa_err);
+     error = TRUE;
+     msg_err_salida();
+     return error;
+   }
+
+      resultado = 1;
+
+      EXEC SQL EXECUTE
+      BEGIN
+          :resultado := VM_BORRAR_ENVIO( :id_envio );
+      END;
+      END-EXEC ;
+  
+      if(resultado != 0)
+      {
+         sprintf(causa_err, "Empna_id [%ld] Id_Envio [%ld]",
+         empna_id, id_envio);
+         ErrorLog("rollback_genera","VM_BORRAR_ENVIO",SELECT_ERR, causa_err);
+         msg_err_salida();
+         return error;
+      }
+    
+   cant_borradas_almatemp++;
+ }
+ else /* estado = 'R' */
+ {
+   EXEC SQL
+      delete errores_empresas_nomaut
+      where empna_id = empna_id;
+
+      if ( SQLGetError() < SQL_OK ) {
+        sprintf(causa_err,
+        "delete (OK) errores_empresas_nomaut Empna_id[%ld]", empna_id);
+        ErrorLog("rollback_genera"," main ",DELETE_ERR ,causa_err);
+        error = TRUE;
+        msg_err_salida();
+        return error;
+     }
+     cant_borradas_err++;
+ }
+ 
+   EXEC SQL
+     UPDATE empresas_nomaut
+     SET estado = 'S',
+         fecha_ult_act = sysdate
+     WHERE EMPNA_ID = :empna_id ; 
+
+   if ( SQLGetError() < SQL_OK ) {
+     sprintf(causa_err,
+     "update (OK) empresas_nomaut Empna_id[%ld]", empna_id);
+     ErrorLog("rollback_genera"," main ",UPDATE_ERR,causa_err);
+     error = TRUE;
+     msg_err_salida();
+     return error;
+   }
+
+  cant_borradas++;
+
+  /*  Se hace Commit cada HAGO_COMMIT tuplas procesadas */            
+                                                                      
+  if (cant_borradas % HAGO_COMMIT == 0)                                
+     if ( (error= efectuar_commit("rollback_genera", "main",            
+                       "Commit cada HAGO_COMMIT tuplas")) == TRUE)
+        return error;                                             
+                                                                      
+}/* for */
+
+  if ( (error= efectuar_commit("rollback_genera", "main",
+                    "Commit cada HAGO_COMMIT tuplas")) == TRUE) 
+      return error;
+
+  EXEC SQL CLOSE c_emp_nomaut;
+
+
+printf("\n\n\n RESUMEN DEL PROCESO \n");
+printf(" -------------------- \n");
+printf("\n\n");
+
+printf(" CANTIDAD DE EMPRESAS ELIMINADAS DEL ALMACENAMIENTO TEMPORAL: [%d]\n",
+         cant_borradas_almatemp);
+printf(" ================================================================= \n");
+printf("\n");
+printf(" CANTIDAD DE EMPRESAS ELIMINADAS DE ERRORES_EMPRESAS_NOMAUT: [%d]\n",  
+         cant_borradas_err);                                               
+printf(" ================================================================= \n");
+printf("\n");                                                                   
+printf(" CANTIDAD TOTAL DE EMPRESAS ELIMINADAS: [%d]\n",  
+         cant_borradas);                                               
+printf(" ================================================================= \n");
+printf("\n");                                                                   
+
+ return error;
+}
+
+
+/*==================================================================*/ 
+/* Function : msg_err_salida                                        */ 
+/* Purpose  : Mensaje de Error                                      */ 
+/*                                                                  */ 
+/* Returns  : --------                                              */ 
+/* Receives :                                                       */ 
+/*  type        Name     I/O             Description                */ 
+/*   ---------  -----------  ---   ---------------------------------*/ 
+/*                                                                  */ 
+/*==================================================================*/ 
+void msg_err_salida()
+{
+   EXEC SQL ROLLBACK WORK RELEASE;
+   fprintf(stderr,"   HUBO ERROR. CONTACTE AL ANALISTA RESPONSABLE\n");
+}
+
+
+/*==================================================================*/
+/* Function : efectuar_commit                                       */
+/* Purpose  : Encapsular la tarea de Commit con el reporte del error*/
+/*                                                                  */
+/* Returns  : TRUE o FALSE                                          */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/*   ---------  -----------  ---   ---------------------------------*/
+/*                                                                  */
+/*==================================================================*/
+int efectuar_commit(char *modulo, char *func, char *desc_error )
+{
+  int error;
+
+  EXEC SQL COMMIT;
+  error= FALSE;
+
+  if (SQLGetError() != SQL_OK)
+  {
+     MostrarSQLError();
+     ErrorLog (modulo, func, COMMIT_ERR, desc_error);
+     error= TRUE;
+     msg_err_salida();
+  }
+
+  return error;
+}
+
+/* EOF */

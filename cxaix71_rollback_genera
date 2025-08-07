@@ -1,0 +1,113 @@
+################################################################################
+#########     SCRIPT de COMPILACION y GENERACION de           ##################
+#########     los objetos y del binario correspondiente al    ##################
+#########                                                     ##################
+#########     R O L L B A C K   de la   G E N E R A C I O N   ##################
+#########                         D  E                        ##################
+#########        N O M I N A S    A U T O M A T I C A S       ##################
+#########                   (rollback_genera)                 ##################
+################################################################################
+
+
+# Se elimina el seteo anterior que afecta la compilacion
+for i in $(env | awk -F= '{print $1}')
+do
+  case $i in
+    LOGNAME|PATH|TWO_TASK|ORA_DISTRIB_USER|ORA_DISTRIB_PASS) ;;
+    *) unset $i
+  esac
+done
+
+# Realiza el seteo para la compilacion
+export PATH=/usr/bin:/etc:/usr/sbin:/usr/ucb:$HOME/bin:/usr/bin/X11:/sbin:/usr/vac/bin:.
+
+# Borro objetos previamente generados
+rm -f rollback_genera.o rollback_genera.c rollback_genera
+
+################       Seteos de Base de Datos       ###########################
+. /usr/app/oracle/oracle_profile
+unset ORA_NLS
+unset ORA_NLS32
+unset ORA_NLS33
+
+# Seteos de la base
+unset TWO_TASK
+unset ORA_DISTRIB_USER
+unset ORA_DISTRIB_PASS
+export TWO_TASK='(DESCRIPTION=(ADDRESS=(PROTOCOL=tcp)(HOST=192.168.232.25)(PORT=1559))(CONNECT_DATA=(SID=desa)))'
+export ORA_DISTRIB_USER=testibm
+export ORA_DISTRIB_PASS=testibm
+################################################################################
+
+
+# Ubicacion de la vista
+BASE_VISTA="../../../../../.."
+
+# Ubicacion del Makefile
+export PUBLIC_MAKE_DIR="$BASE_VISTA/VOB_Recaudacion_VT/public/AIX7.1_Oracle11.2.0/MakeFiles/ProC"
+
+#Directorio Actual
+PWD="."
+
+# Headers
+PUBCCC_INC_DIR="$BASE_VISTA/VOB_Recaudacion_VT/public/AIX7.1_Oracle11.2.0/C"
+
+#Objetos
+PUBCCC_OBJ_DIR="$BASE_VISTA/VOB_Recaudacion_VT/public/AIX7.1_Oracle11.2.0/C"
+
+
+################        MAKE de Compilacion         ############################
+# Generacion de Objetos
+make -f $PUBLIC_MAKE_DIR/mkf11c.mk \
+        ORA_INCLUDEN="include=$PWD \
+                      include=$PUBCCC_INC_DIR"    \
+        CC_USER_INCLUDE="-I$PWD \
+                         -I$PUBCCC_INC_DIR"       \
+        RELEASE_CURSOR=YES \
+        SQLCHECK=FULL  \
+        USERID=$ORA_DISTRIB_USER/$ORA_DISTRIB_PASS \
+        EXE=rollback_genera \
+        MISDEF=" -g -q64 -qwarn64 -bnoquiet" \
+        OBJS="$PUBCCC_OBJ_DIR/utils.o  \
+              rollback_genera.o " 2>./log
+if [ $? -ne 0 ]
+then
+  echo ""
+  echo "-------------------------------------------------------------------------------------------"
+  echo "                      Se produjeron errores de compilación"
+  echo "-------------------------------------------------------------------------------------------"
+else
+  echo ""
+  echo "-------------------------------------------------------------------------------------------"
+  echo "                            Objeto y Binario Generado"
+  echo "-------------------------------------------------------------------------------------------"
+  ls -l rollback_genera.o
+  ls -l rollback_genera
+  echo "-------------------------------------------------------------------------------------------"
+fi
+rm -f *.lis
+################################################################################
+
+
+######  Muestro los Errores/Warning que se produjeron en la compilación  #######
+echo ""
+echo "****************************************************************************************************************************************************"
+cat log
+echo "****************************************************************************************************************************************************"
+################################################################################
+
+
+############   Verifico caminos relativos en los includes    ###################
+cant=$(grep include *.c *.pc *.hpp *.h 2>/dev/null | grep -c "/")
+if [ $cant -gt 0 ]
+then
+  echo ""
+  echo "**************************************************"
+  echo "Atencion existen caminos relativos en los includes"
+  echo "**************************************************"
+fi
+################################################################################
+
+echo ""
+date
+echo ""

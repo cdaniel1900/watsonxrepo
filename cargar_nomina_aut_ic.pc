@@ -1,0 +1,1309 @@
+/**************************************************************************************************/
+/* ---------------------------------- General Information --------------------------------------- */
+/*                                                                                                */
+/* Source File Name : cargar_nomina_aut_ic.pc                                                     */
+/* Project    : BPS                                                                               */
+/* Module     : Recaudacion - RUR - Nominas Automaticas - INDUSTRIA y COMERCIO                    */
+/* Release    : 1.0                                                                               */
+/* Author     : Bruno Bongiovanni - Carla Facal - Sergio Capretti                                 */
+/* Date       :                                                                                   */
+/* Purpose    : Funciones para la generación de Nóminas Automáticas de Industria y Comercio       */
+/*                                                                                                */
+/* ---------------------------------- Technical Information ------------------------------------- */
+/*                                                                                                */
+/* PreCompiler  : Oracle Pro*C/C++: Release 9.2.0.8.0                                             */
+/* Compiler     : IBM xlC C/C++ 5.0.1.0                                                           */
+/*                                                                                                */
+/* ---------------------------------------- Contents -------------------------------------------- */
+/*                                                                                                */
+/* Functions    :                                                                                 */
+/*                                                                                                */
+/* ---------------------------------------- History --------------------------------------------- */
+/*                                                                                                */
+/* History of changes   :                                                                         */
+/*                                                                                                */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*   8990              B.B. - S.D.        Generacion de Nominas para Industria y Comercio         */
+/*   9088              Carla Facal        Generación de Rectificativas                            */
+/*  10766              Carla Facal        Monotributo Originales                                  */
+/*  10818              B.B.               Varias Acumulaciones Laborales                          */
+/*  11315  07/01/2002  M. Mannise                                                                 */
+/*  13421  26/08/2002  B.B.                                                                       */
+/*  13404  13/09/2002  B.B.               Baja Retro (T_ESTADO_EMP)                               */
+/*  14159  18/12/2002  B.B.               SSA 14159 - No cortar x PERSONAS                        */
+/*  14559  18/03/2003  Carla Facal        Cambios funcionales RURAL                               */
+/*  14765  29/04/2003  Carla Facal        No reportar el error 628                                */
+/*  17162  30/06/2005  Sergio Capretti    Uso de interfases RHL para obtener las Actividades      */
+/*  23699  17/01/2008  Sergio Capretti    Impacto por SNIS                                        */
+/*  22850  22/05/2007  Robert Bozzo       Cambio x monotributo                                    */
+/*  25501  14/09/2009  Sergio Capretti    Se incorpora el cálculo de días en subsidios, lo cual   */
+/*                                        impacta: Dias Trabajados, Seguro Salud y Remuneracion   */
+/*  25583  14/12/2009  Sergio Capretti    Para TC 91 -> SS debe ser in {1,15,16,17,21,22,23,24,6} */
+/*  33311  30/12/2019  B.B.               Empresas de tipo SAS (nuevos VFs 120,121,122,123,124)   */
+/*  33922  12/01/2021  A.G.               Se incorporan los VF 131 y 132, como empresas SAS.      */
+/*  34778  26/08/2022  B.B.               Obtener los Computos Especiales desde GAFI              */
+/*  35196  21/08/2023  B.B.               Nuevos VFs por Reforma Jubilatoria                      */
+/*  35328  31/01/2024  B.B.               Habilitar generación de VFs 162 y 169 por Reforma Jub.  */
+/*================================================================================================*/
+
+#include <stdio.h>
+#include <string.h>
+#include "bps_proc.h"
+#include "cargar_nomina_aut.h"
+#include "obtener_datos_nomaut.h"
+
+#define RAUT_GENERA_CARGAR_IC "RAUT_GENERA - cargar_nomina_aut_ic"
+
+
+long nro_linea;
+long nro_decl_linea;
+extern char fecha_global_proceso[LEN_FECHA+3];
+
+
+/*==================================================================*/
+/* Function : Genera_Datos_Nomaut_Ic                                */
+/* Purpose  : Selecciona la informacion a generar para un           */
+/*            Contribuyente/AnioMes Dado.                           */
+/*                                                                  */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                 */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/*   ---------  -----------  ---   ---------------------------------*/
+/*                                                                  */
+/*  TEmpresas_nomaut emp_nomaut  I  Info. de la Empresa/Contrib a   */
+/*                                  Generar                         */
+/*==================================================================*/
+
+int Genera_Datos_Nomaut_Ic(TEmpresas_nomaut emp_nomaut,long * pa_idenvio,
+                           int * paestado_rect)
+{
+  short cabezal_grabado;
+  char  descripcion[81];
+  char  causa_err[100];
+  int   error= FALSE;
+  int   cant_decl=0;
+  long  v_idenvio = 0, aux_decl;
+
+  Tnomaut nomaut;
+  Tinomaut inomaut;
+  TPersonas persona;
+  TiPersonas ipersona;
+  long aux_pais_emisor = 0;
+  char aux_tipo_documento[3];
+  char aux_nro_documento[17];
+
+  long tit_nro_int_emp;
+  long tit_nro_int_contr;
+  int tit_cod_caja;
+  int tipo_contribuyente;
+  int anio_mes_desde;
+  int anio_mes_hasta;
+
+  long pers_identificador = 0;
+  int acumulacion_laboral = 0;
+  char fecha_inicio[LEN_FECHA+1];
+  char fecha_baja[LEN_FECHA+1];
+  char fecha_cese[LEN_FECHA+1];
+  long causal_egreso      = 0;
+  long seguro_salud       = 0;
+  int vinculo_funcional   = 0;
+  int vComputoEspecial    = 0;    /* SSA 34778 */
+
+  short i_pers_identificador  = -1;
+  short i_acumulacion_laboral = -1;
+  short i_fecha_inicio        = -1;
+  short i_fecha_baja          = -1;
+  short i_fecha_cese          = -1;
+  short i_causal_egreso       = -1;
+
+  int pa_respuesta = 0;
+  int primera_vez  = 1;
+
+  strcpy(descripcion,"GENERACION NOMINAS AUTOMATICAS");
+
+  sprintf(causa_err,"IntEmp [%ld] IntCont[%ld] AMes[%d]",
+          emp_nomaut.tit_nro_int_emp, emp_nomaut.tit_nro_int_contr,
+          emp_nomaut.anio_mes_desde);
+
+  aux_tipo_documento[0] = '\0';
+  aux_nro_documento[0]  = '\0';
+  fecha_inicio[0]       = '\0';
+  fecha_baja[0]         = '\0';
+  fecha_cese[0]         = '\0';
+
+
+  printf("+----------------------------------------------------------------+\n");
+  printf("+-         I N D U S T R I A   Y   C O M E R C I O              -+\n");
+  printf("+----------------------------------------------------------------+\n");
+  printf("emp_nomaut.tit_cod_caja.......[%d]\n",emp_nomaut.tit_cod_caja);
+  printf("emp_nomaut.tit_nro_int_emp....[%ld]\n",emp_nomaut.tit_nro_int_emp);
+  printf("emp_nomaut.tit_nro_int_contr..[%ld]\n",emp_nomaut.tit_nro_int_contr);
+  printf("emp_nomaut.anio_mes_desde.....[%d]\n",emp_nomaut.anio_mes_desde);
+  printf("emp_nomaut.anio_mes_hasta.....[%d]\n",emp_nomaut.anio_mes_hasta);
+  printf("emp_nomaut.sec_cod_caja.......[%d]\n",emp_nomaut.sec_cod_caja);
+  printf("emp_nomaut.sec_nro_int_emp....[%ld]\n",emp_nomaut.sec_nro_int_emp);
+  printf("emp_nomaut.sec_nro_int_contr..[%ld]\n",emp_nomaut.sec_nro_int_contr);
+  printf("emp_nomaut.nro_obra...........[%s]\n",emp_nomaut.nro_obra);
+  printf("emp_nomaut.secuencia..........[%ld]\n",emp_nomaut.secuencia);
+  printf("emp_nomaut.tipo_contribuyente.[%d]\n",emp_nomaut.tipo_contribuyente);
+  printf("-----------------------------------------------------------------\n");
+
+
+  aux_decl = 0;             /* el DECLR_CORRELATIVO se grabara en NULL en ENVIOS_NOMINAS */
+  cabezal_grabado = FALSE;
+  nro_linea = 0;            /* Nro de linea  en Envios_Lineas */
+  nro_decl_linea = 0;       /* Nro de linea que identifica a una persona/actividad */
+
+  tit_nro_int_emp    = emp_nomaut.tit_nro_int_emp;
+  tit_nro_int_contr  = emp_nomaut.tit_nro_int_contr;
+  tit_cod_caja       = emp_nomaut.tit_cod_caja;
+  tipo_contribuyente = emp_nomaut.tipo_contribuyente;
+  anio_mes_desde     = emp_nomaut.anio_mes_desde;
+  anio_mes_hasta     = emp_nomaut.anio_mes_hasta;
+
+  /* JOIN principal de personas */
+  /* 17162 */
+  EXEC SQL EXECUTE
+  BEGIN
+      K_RHL_CONS_ACTIVIDADES_RHL.P_CONS_ACTIVIDADES_RHL(
+        NULL,
+        :tit_nro_int_emp,
+        :tit_nro_int_contr,
+        :tit_cod_caja,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        TO_DATE(TO_CHAR(:anio_mes_desde),'YYYYMM'),
+        LAST_DAY(TO_DATE(TO_CHAR(:anio_mes_hasta),'YYYYMM')));
+  END;
+  END-EXEC;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog( RAUT_GENERA_CARGAR_IC , "Genera_Datos_Nomaut_Ic", OPEN_ERR, causa_err);
+    error = TRUE;
+    return error;
+  }
+
+  for(;;) /* para cada declaracion */
+  {
+
+    EXEC SQL EXECUTE
+    BEGIN
+      K_RHL_CONS_ACTIVIDADES_RHL.P_FIN_ACTIVIDADES_RHL(:pa_respuesta);
+    END;
+    END-EXEC;
+
+    if ( SQLGetError() != SQL_OK ) {
+      printf("SQLGetError() = %d\n", SQLGetError());
+      error = TRUE;
+      return error;
+    }
+
+    if ((pa_respuesta == 1) && (primera_vez !=1))
+    { /* Si no hay respuesta y no es la primera vez --> termino el for  */
+      /* Ya procesé todas las actividades en GAFI de la empresa         */
+      break;
+    }
+    else
+    {
+      if ((pa_respuesta == 1) && (primera_vez == 1))
+      /* Si no hay respuesta y es la primera vez --> retorno error  */
+      /*   NO hay actividad en GAFI para la empresa                 */
+          return ERR_SIN_ACTIV_GAFI;
+    }
+
+
+    EXEC SQL EXECUTE
+    DECLARE
+        VAR_ACTIVIDAD_ID  NUMBER;
+        /*VAR_PERS_IDENTIFICADOR  NUMBER;*/
+        VAR_COD_APORTACION  NUMBER;
+        VAR_DESC_APORTACION   VARCHAR2(200);
+        VAR_DESC_APORTACION_ABREV   VARCHAR2(200);
+        VAR_EMPRESA_ID  NUMBER;
+        VAR_CONTRIBUYENTE_ID  NUMBER;
+        /*VAR_ACUMULACION_LABORAL   NUMBER;*/
+        /*VAR_FECHA_INGRESO   DATE;*/
+        VAR_LOCAL   NUMBER;
+        VAR_FECHA_ALTA  DATE;
+        VAR_FECHA_ORIGEN_ALTA   DATE;
+        VAR_COD_ORIGEN_DATOS  NUMBER;
+        VAR_DESC_ORIG_DATOS   VARCHAR2(200);
+        VAR_DESC_ORIG_DATOS_ABREV   VARCHAR2(200);
+        VAR_FECHA_ORIGEN_BAJA   DATE;
+        /*VAR_FECHA_BAJA  DATE;*/
+        VAR_COD_CAUSAL_BAJA   NUMBER;
+        VAR_DESC_COD_CAUSAL_BAJA  VARCHAR2(200);
+        /*VAR_FECHA_EGRESO  DATE;*/
+        /*VAR_COD_CAUSAL_EGRESO   NUMBER;*/
+        VAR_DESC_COD_CAUSAL_EGRESO  VARCHAR2(200);
+        VAR_DESC_COD_CAUS_EGRESO_ABREV  VARCHAR2(200);
+        VAR_TRANSACCION_ID  NUMBER;
+        VAR_COD_TIPO_TRANS  NUMBER;
+        VAR_COD_SUB_TIPO_TRANS  NUMBER;
+        VAR_DESC_TIPO_TRANS   VARCHAR2(200);
+        VAR_DESC_SUB_TIPO_TRANS   VARCHAR2(200);
+        VAR_COD_SEGURO_SALUD  NUMBER;
+        VAR_DESC_COD_SEGURO_SALUD   VARCHAR2(200);
+        VAR_COD_VINCULO_FUNCIONAL   NUMBER;
+        VAR_DESC_COD_VINCULO_FUNCIONAL  VARCHAR2(200);
+        VAR_UACT  VARCHAR2(200);
+
+    /* Obtengo los datos de la actividad */
+    BEGIN
+      K_RHL_CONS_ACTIVIDADES_RHL.P_LEER_ACTIVIDADES_RHL(
+                VAR_ACTIVIDAD_ID,
+                :pers_identificador:i_pers_identificador,   /* pers_identificador*/
+                VAR_COD_APORTACION,
+                VAR_DESC_APORTACION,
+                VAR_DESC_APORTACION_ABREV,
+                VAR_EMPRESA_ID,
+                VAR_CONTRIBUYENTE_ID,
+                :acumulacion_laboral:i_acumulacion_laboral, /* acumulacion_laboral */
+                :fecha_inicio:i_fecha_inicio,               /* fecha_inicio */
+                VAR_LOCAL,
+                VAR_FECHA_ALTA,
+                VAR_FECHA_ORIGEN_ALTA,
+                VAR_COD_ORIGEN_DATOS,
+                VAR_DESC_ORIG_DATOS,
+                VAR_DESC_ORIG_DATOS_ABREV,
+                VAR_FECHA_ORIGEN_BAJA,
+                :fecha_baja:i_fecha_baja,                   /* fecha_baja */
+                VAR_COD_CAUSAL_BAJA,
+                VAR_DESC_COD_CAUSAL_BAJA,
+                :fecha_cese:i_fecha_cese,                   /* fecha_cese */
+                :causal_egreso:i_causal_egreso,             /* causal_egreso */
+                VAR_DESC_COD_CAUSAL_EGRESO,
+                VAR_DESC_COD_CAUS_EGRESO_ABREV,
+                VAR_TRANSACCION_ID,
+                VAR_COD_TIPO_TRANS,
+                VAR_COD_SUB_TIPO_TRANS,
+                VAR_DESC_TIPO_TRANS,
+                VAR_DESC_SUB_TIPO_TRANS,
+                VAR_COD_SEGURO_SALUD,
+                VAR_DESC_COD_SEGURO_SALUD,
+                VAR_COD_VINCULO_FUNCIONAL,
+                VAR_DESC_COD_VINCULO_FUNCIONAL,
+                VAR_UACT);
+    END;
+    END-EXEC;
+
+    if( i_fecha_baja == -1 )
+    { /* Si la fecha_baja es NULL */
+
+      /* --------------------------------------------------------------------------- */
+      /* Obtengo el VINCULO FUNCIONAL, SEGURO de SALUD y COMPUTO ESPECIAL para la Persona/Actividad */
+      /* --------------------------------------------------------------------------- */
+      error = Obtener_VF_SS_CE_GAFI(   tit_nro_int_emp,                     /* EMPRESA               */
+                                    tit_nro_int_contr,                   /* CONTRIBUYENTE         */
+                                    tit_cod_caja,                        /* APORTACION            */
+                                    anio_mes_desde,                      /* MES de CARGO          */
+                                    pers_identificador,                  /* IDENTIFICADOR PERSONA */
+                                    acumulacion_laboral,                 /* ACUMULACION LABORAL   */
+                                  & vinculo_funcional,             /* OUT - VINCULO FUNCIONAL     */
+                                  & seguro_salud,                  /* OUT - SEGURO SALUD          */
+                                   &vComputoEspecial );   /* Por SSA 34778 */
+      if ( error )
+      {
+          if (error==TRUE)
+              return error;
+          if (error>600)
+              return error;
+      }
+
+      if ( (vinculo_funcional==1)  || (vinculo_funcional==2)  || (vinculo_funcional==3)  ||
+           (vinculo_funcional==5)  || (vinculo_funcional==10) || (vinculo_funcional==33) ||
+           (vinculo_funcional==50) || (vinculo_funcional==51) || (vinculo_funcional==120) ||
+           (vinculo_funcional==121) || (vinculo_funcional==122) || (vinculo_funcional==123) ||
+           (vinculo_funcional==124) || (vinculo_funcional==131) || (vinculo_funcional==132) ||
+           (vinculo_funcional == 161) || (vinculo_funcional == 168) ||        // SSA 35196
+           (vinculo_funcional == 162) || (vinculo_funcional == 169)           // SSA 35328
+         )
+      { /* Si el vinculo funcional es válido */
+
+          PoneNull(fecha_inicio,LEN_FECHA);
+          PoneNull(fecha_cese,LEN_FECHA);
+
+          primera_vez = primera_vez + 1;
+
+          nomaut.pers_identificador = pers_identificador;
+          nomaut.acumulacion_laboral = acumulacion_laboral;
+          if ( i_fecha_inicio != -1 )
+              strcpy(nomaut.fecha_inicio, fecha_inicio);
+          else
+              nomaut.fecha_inicio[0] = '\0';
+          if ( i_fecha_cese != -1 )
+              strcpy(nomaut.fecha_cese, fecha_cese);
+          else
+              nomaut.fecha_cese[0] = '\0';
+          nomaut.causal_egreso = causal_egreso;
+          nomaut.seguro_salud = seguro_salud;
+          nomaut.vinculo_funcional = vinculo_funcional;
+                /* SSA 34778 - pasar los computos Especiales a la estrucutra.                     */
+                /*      ( El indicador de nulos no se carga porque por el momento no se accede )  */
+          nomaut.computo_especial= vComputoEspecial ;
+
+          inomaut.i_pers_identificador  = i_pers_identificador;
+          inomaut.i_acumulacion_laboral = i_acumulacion_laboral;
+          inomaut.i_fecha_inicio        = i_fecha_inicio;
+          inomaut.i_fecha_cese          = i_fecha_cese;
+          inomaut.i_causal_egreso       = i_causal_egreso;
+
+
+          /* Busco los datos de la persona */
+          error= BuscarDatosPersona_IcRu( pers_identificador, &aux_pais_emisor,
+                                          aux_tipo_documento, aux_nro_documento,
+                                          &persona, &ipersona);
+          if ( error )
+          {
+              printf("ERROR en BuscarDatosPersona_IcRu --> %s\n", causa_err);
+              if (error==TRUE)
+                 return error;
+
+              if (error>600)
+                 return error;
+          }
+          strcpy(nomaut.nro_documento, aux_nro_documento);
+          nomaut.pais_emisor_doc = aux_pais_emisor;
+          strcpy(nomaut.tipo_documento, aux_tipo_documento);
+
+
+          /* Obtengo en Nro Interno de Persona........:                               */
+          /* Por SSA 34554 => ya no es necesario este dato.                           */
+          /*                  Se suprime la busqueda, y se deja inicializado con cero */
+          nomaut.nro_int_per = 0;
+
+          printf("nomaut.pers_identificador....[%ld]\n", nomaut.pers_identificador);
+          printf("nomaut.acumulacion_laboral...[%ld]\n", nomaut.acumulacion_laboral);
+          printf("nomaut.fecha_desde...........[%s]\n",  nomaut.fecha_inicio);
+          printf("nomaut.fecha_hasta...........[%s]\n",  nomaut.fecha_cese);
+          printf("nomaut.causal_egreso.........[%ld]\n", nomaut.causal_egreso);
+          printf("nomaut.seguro_salud..........[%ld]\n", nomaut.seguro_salud);
+          printf("nomaut.vinculo_funcional.....[%d]\n", nomaut.vinculo_funcional);
+          printf("nomaut.computo_especial .....[%d]\n", nomaut.computo_especial);
+          printf("nomaut.nro_int_per (obsoleto)[%ld]\n", nomaut.nro_int_per);
+          printf("nomaut.nro_documento.........[%s]\n",  nomaut.nro_documento);
+          printf("nomaut.pais_emisor...........[%ld]\n", nomaut.pais_emisor_doc);
+          printf("nomaut.tipo_documento........[%s]\n",  nomaut.tipo_documento);
+          printf("...........................................................\n");
+          printf("persona.nombre1..............[%s]\n",  persona.nombre_1);
+          printf("persona.nombre2..............[%s]\n",  persona.nombre_2);
+          printf("persona.apellido1............[%s]\n",  persona.apellido_1);
+          printf("persona.apellido2............[%s]\n",  persona.apellido_2);
+          printf("persona.sexo.................[%ld]\n", persona.sexo);
+          printf("persona.fecha_nacimiento.....[%s]\n",  persona.fecha_nacimiento);
+          printf("persona.nacionalidad.........[%ld]\n", persona.nacionalidad);
+
+
+          if (cabezal_grabado == FALSE)
+          {
+              error=Cargar_Nomina_Generacion_Aut(&v_idenvio, descripcion,
+                                                  emp_nomaut,aux_decl);
+              if (error==TRUE)
+                  return error;
+
+              if (error>600)
+                  return error;
+
+              cabezal_grabado=TRUE;
+              /* Se genero el ID_ENVIO para la declaración empresa/persona/actividad */
+              *pa_idenvio= v_idenvio;
+          }
+
+          cant_decl++;
+
+
+          /* Nro de linea que identifica a una Persona/AcLaboral */
+          nro_decl_linea++;
+
+          error = Generar_Lineas_Aut( v_idenvio,        /* id_envio */
+                                     nomaut,inomaut,   /* Tnomaut  */
+                                     emp_nomaut,       /* TEmpresas_nomaut */
+                                     persona,ipersona);  /* TPersonas */
+
+          if (error==TRUE)
+              return error;
+          if (error>600)
+              return error;
+      }  /* fin if filtro por vinculo_funcional */
+    } /* i_fecha_baja == -1*/
+
+  } /* for -- PERSONAS EN K_RHL_CONS_ACTIVIDADES_RHL*/
+
+
+  if (cant_decl == 0)
+  {
+      return ERR_NO_INFO_CONTR;
+  }
+
+ return error;
+
+} /*FIN - Genera_Datos_Nomaut_Ic*/
+
+
+/*===================================================================*/
+/* Function   :  Cargar_Nomina_Generacion_Aut                        */
+/* Purpose  :                                                        */
+/*                                                                   */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                  */
+/* Receives   :                                                      */
+/*  type        Name         I/O         Description                 */
+/*   ---------  -----------  ---   --------------------------------- */
+/*  long       id_envio     I        nro. Envio                      */
+/*  char *     descripcion  I/O      descripcion                     */
+/*  TEmpresas_nomaut emp_nomaut I    estructura con cabezal nomina   */
+/*  long       aux_decl     I        valor para el DECLR_CORRELATIVO */
+/*===================================================================*/
+int Cargar_Nomina_Generacion_Aut(long *  v_idenvio,
+                                char * descripcion,
+                                TEmpresas_nomaut emp_nomaut,
+                                long aux_decl)
+{
+  int error=FALSE;
+
+  Tenvios_cabezales e_c;
+  Tienvios_cabezales ie_c;
+
+  Tenvios_nominas e_n;
+  Tienvios_nominas ie_n;
+
+  short encontrado = 0;
+  long id_envio = 0, fecha_presentacion = 0, sec_id_grupo = 0;
+  short i_idenvio = -1;
+  char fecha_hora_hoy[LEN_FECHA+3];
+  char fecha_pres[LEN_FECHA];
+
+  fecha_hora_hoy[0] = '\0';
+  fecha_pres[0]     = '\0';
+
+  /* Obtengo el ID_ENVIO */
+  EXEC SQL
+      SELECT (ENVIOS_SEQ.nextval)
+      INTO :id_envio:i_idenvio
+      FROM DUAL;
+  if ( SQLGetError() != SQL_OK )
+  {
+      ErrorLog ( RAUT_GENERA_CARGAR_IC , "Cargar_Nomina_Generacion_Aut", SELECT_ERR,
+                          " Error en select de envios_seq.nextval");
+      error = TRUE;
+      return error;
+  }
+  *v_idenvio= id_envio;
+  printf("ID_ENVIO : %d\n", *v_idenvio);
+  printf("-----------------------------------------------------------------\n");
+
+  EXEC SQL
+      SELECT GRUPOS_ENVIOS_SEQ.nextval
+      INTO :sec_id_grupo
+      FROM DUAL;
+  if ( SQLGetError() != SQL_OK )
+  {
+      ErrorLog ( RAUT_GENERA_CARGAR_IC , "Cargar_Nomina_Generacion_Aut", SELECT_ERR,
+                            " Error en select de grupos_envios_seq.nextval");
+      error = TRUE;
+      return error;
+  }
+
+
+  /*Se carga la estructura para envios cabezales*/
+  error=Buscar_Datos_Empresa(emp_nomaut.tit_nro_int_emp,
+                             emp_nomaut.tit_cod_caja,
+                             emp_nomaut.sec_nro_int_emp,
+                             e_c.razon_social, &ie_c.razon_social,
+                             e_c.telefono, &ie_c.telefono,
+                             &encontrado);
+  if (error == TRUE)
+      return error;
+
+  if (!encontrado)  /* No se genera esta Empresa-Contribuyente */
+      return ERR_NO_INFO_EMPR;
+
+  e_c.id_envio=id_envio;
+  e_c.tit_cod_caja=emp_nomaut.tit_cod_caja;
+  e_c.sec_cod_caja=emp_nomaut.sec_cod_caja;
+  strcpy(e_c.nro_obra,emp_nomaut.nro_obra);
+  e_c.anio_mes_desde=emp_nomaut.anio_mes_desde;
+  e_c.anio_mes_hasta=emp_nomaut.anio_mes_hasta;
+  strcpy(e_c.procedencia,"A");
+  strcpy(e_c.origen,"5");
+
+  error = Fecha_Hora_Hoy(fecha_hora_hoy);
+  if (error == TRUE)
+      return error;
+
+  strcpy(e_c.fecha_envio, fecha_hora_hoy);
+  strcpy(e_c.usuario_ult_act,"SRN");
+  strcpy(e_c.fecha_ult_act, fecha_hora_hoy);
+  e_c.tit_nro_int_emp=emp_nomaut.tit_nro_int_emp;
+  e_c.tit_nro_int_contr=emp_nomaut.tit_nro_int_contr;
+  e_c.sec_nro_int_emp=emp_nomaut.sec_nro_int_emp;
+  e_c.sec_nro_int_contr=emp_nomaut.sec_nro_int_contr;
+  sprintf(e_c.secuencia,"%d",emp_nomaut.secuencia);
+  /*AE - USUARIO */
+  strcpy(e_c.agente_emisor,"4");
+  strcpy(e_c.usuario,"NOMINAS AUTOMATICAS");
+
+  if (emp_nomaut.correlativo_nomaut != 0) /*BATCH*/
+  {
+    /* FECHA_PRESENTACION */
+    fecha_presentacion = RetMesSig(emp_nomaut.anio_mes_desde);
+    sprintf(e_c.fecha_presentacion, "%ld01", fecha_presentacion);
+  }
+  else
+  {
+    /* FECHA_PRESENTACION */
+    strcpy(e_c.fecha_presentacion, emp_nomaut.fecha_presentacion);
+
+    /*AE - USUARIO */
+    sprintf(e_c.agente_emisor,"%ld", emp_nomaut.agemi_numero);
+    strcpy(e_c.usuario, emp_nomaut.usuario_solicitud);
+  }
+
+  strcpy(e_c.direccion,"");
+  strcpy(e_c.fax,"");
+  sprintf(e_c.tipo_contribuyente,"%d",emp_nomaut.tipo_contribuyente);
+  strcpy(e_c.descripcion,"");
+  strcpy(e_c.operacion,"");
+  strcpy(e_c.estado_obra,"");
+  strcpy(e_c.forma_realizacion,"");
+  strcpy(e_c.actividad_principal,"");
+  strcpy(e_c.soporte,"A");
+  strcpy(e_c.version,"");
+  e_c.id_grupo= sec_id_grupo;      /* SSA 13421 */
+
+  ie_c.id_envio=0;
+  ie_c.tit_cod_caja=0;
+  ie_c.sec_cod_caja=0;
+  ie_c.nro_obra=0;
+  ie_c.anio_mes_desde=0;
+  ie_c.anio_mes_hasta=0;
+  ie_c.procedencia=0;
+  ie_c.origen=0;
+  ie_c.fecha_envio=0;
+  ie_c.usuario_ult_act=0;
+  ie_c.fecha_ult_act=0;
+  ie_c.tit_nro_int_emp=0;
+  ie_c.tit_nro_int_contr=0;
+  ie_c.sec_nro_int_emp=0;
+  ie_c.sec_nro_int_contr=0;
+  ie_c.fecha_presentacion=0;
+  ie_c.secuencia=0;
+  ie_c.agente_emisor=0;
+  ie_c.usuario=0;
+  ie_c.direccion=-1;
+  ie_c.fax=-1;
+  ie_c.tipo_contribuyente=0;
+  ie_c.descripcion=-1;
+  ie_c.operacion=-1;
+  ie_c.estado_obra=-1;
+  ie_c.forma_realizacion=-1;
+  ie_c.actividad_principal=-1;
+  ie_c.soporte=0;
+  ie_c.version=-1;
+  ie_c.id_grupo=0;
+
+
+  /* Se carga la estructura para envios nominas  */
+  e_n.ec_id_envio=id_envio;
+  e_n.anio_mes=emp_nomaut.anio_mes_desde;
+  strcpy(e_n.estado,"P");
+  strcpy(e_n.estado_transferencia_distrib,"X");
+  strcpy(e_n.monto_imponible,"0");
+  e_n.declr_correlativo=aux_decl;
+  strcpy(e_n.codigo_aporte,"");
+
+  ie_n.ec_id_envio=0;
+  ie_n.anio_mes=0;
+  ie_n.monto_imponible=0;
+  ie_n.declr_correlativo=-1;
+  ie_n.codigo_aporte=-1;
+  ie_n.estado=0;
+  ie_n.estado_transferencia_distrib=0;
+
+  /* Inserto ENVIOS_CABEZALES */
+  error=ins_env_cab(e_c,ie_c); /* ins_cab_nomina.pc */
+  if ( error==TRUE )
+      return error;
+
+  /* Inserto ENVIOS_NOMINAS */
+  error=ins_env_nom(e_n,ie_n); /* ins_cab_nomina.pc */
+  if ( error==TRUE )
+      return error;
+
+  return error;
+} /*FIN - Cargar_Nomina_Generacion_Aut*/
+
+
+/*=================================================================*/
+/* Function : Generar_Lineas_Aut                                   */
+/* Purpose  : Funcion primaria para realizar la generacion de la   */
+/*            informacion correspondiente a la linea.              */
+/*                                                                 */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                */
+/* Receives :                                                      */
+/*  type        Name         I/O         Description               */
+/*   ---------  -----------  ---   --------------------------------*/
+/*  long       v_idenvio     I        nro. Envio                   */
+/*  Tnomaut    nomaut        I     Datos de la Persona a generar   */
+/*  Tinomaut   inomaut       I     Indicadores para Datos-Persona  */
+/*  TEmpresas_nomaut emp_nomaut I  Informacion del Cabezal         */
+/*  Lista_Prod * cabezal     I     Lista cargada de Rnom           */
+/*=================================================================*/
+int Generar_Lineas_Aut( long v_idenvio,
+                        Tnomaut nomaut, Tinomaut inomaut,
+                        TEmpresas_nomaut emp_nomaut,
+                        TPersonas persona, TiPersonas ipersona)
+{
+
+  int   error=FALSE;
+
+  error = Cargar_Lin_Nomina_Generacion_Aut_Ic(v_idenvio,
+                                              nomaut, inomaut,
+                                              emp_nomaut.anio_mes_desde,
+                                              emp_nomaut,
+                                              persona, ipersona);
+  if (error)
+    return error;
+
+/*#ifdef DEPURACION
+  printf("TOTAL DE TUPLAS EN ENVIOS_LINEAS: [%d]\n",nro_linea);
+  printf("Total de Lineas(personas) generadas : [%d]\n",nro_decl_linea);
+#endif
+*/
+
+return error;
+
+} /*FIN - Generar_Lineas_Aut*/
+
+
+
+/*==================================================================*/
+/* Function   : Cargar_Lin_Nomina_Generacion_aut                    */
+/* Purpose    :                                                     */
+/*                                                                  */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                 */
+/* Receives :                                                       */
+/*  type        Name           I/O Description                      */
+/*  ----------  -------------  --- ---------------------------------*/
+/*  long        id_envio        I  nro. envio                       */
+/*  Tnomaut     nomaut          I  Datos de la Persona a generar    */
+/*  Tinomaut    inomaut         I  Indicadores para Datos-Persona   */
+/*  long        paanio_mes      I  anio_mes de la nomina a generar  */
+/*  TEmpresas_nomaut emp_nomaut I  Informacion del Cabezal          */
+/*  TPersonas   persona         I  Información Personal             */
+/*  TiPersonas  ipersona        I  Indicadores de la info. personal */
+/*==================================================================*/
+int Cargar_Lin_Nomina_Generacion_Aut_Ic(long id_envio,
+                                        Tnomaut nomaut, Tinomaut inomaut,
+                                        int paanio_mes,
+                                        TEmpresas_nomaut emp_nomaut,
+                                        TPersonas persona, TiPersonas ipersona)
+{
+  short bool_egr = 0;
+
+  Tenvios_lineas e_l;
+  Tienvios_lineas ie_l;
+
+  Tenvios_lineas_personas e_l_p;
+  Tienvios_lineas_personas ie_l_p;
+
+  Tenvios_lineas_actividades e_l_a;
+  Tienvios_lineas_actividades ie_l_a;
+
+  Tenvios_lineas_remuneraciones e_l_r;
+  Tienvios_lineas_remuneraciones ie_l_r;
+
+  int error=FALSE;
+
+
+  error = Insertar_EnviosLineasPersonas_IcRu( nomaut,
+                                              &e_l_p,&ie_l_p,
+                                              persona, ipersona);
+  if (error)
+      return error;
+
+  error = Insertar_EnviosLineasActividades_Ic(nomaut,inomaut,
+                                              &e_l_a,&ie_l_a,
+                                              paanio_mes,
+                                              emp_nomaut,
+                                              &bool_egr);
+  if (error)
+      return error;
+
+
+  error = Insertar_EnviosLineasRemuneraciones_Ic(  emp_nomaut,
+                                                   nomaut, inomaut,
+                                                   bool_egr,
+                                                 & e_l_r,
+                                                 & ie_l_r);
+  if (error)
+      return error;
+
+
+  /****  INSERTAR EN ENVIOS_LINEAS  ****/
+  /* se insertan 3 registros,uno por cada linea insertada */
+
+  nro_linea++;
+  error = Insertar_EnviosLineas(nomaut,
+                                id_envio,
+                                &e_l,&ie_l,
+                                nomaut.nro_documento,
+                                paanio_mes,
+                                e_l_p.elp_id,
+                                PERSONAL);
+  if ( error == TRUE )
+      return error;
+
+  nro_linea++;
+  error = Insertar_EnviosLineas(nomaut,
+                                id_envio,
+                                &e_l,&ie_l,
+                                nomaut.nro_documento,
+                                paanio_mes,
+                                e_l_a.ela_id,
+                                ACTIVIDAD);
+  if ( error == TRUE )
+      return error;
+
+  nro_linea++;
+  error = Insertar_EnviosLineas(nomaut,
+                                id_envio,
+                                &e_l,&ie_l,
+                                nomaut.nro_documento,
+                                paanio_mes,
+                                e_l_r.elr_id,
+                                REMUNERACION);
+  if ( error == TRUE )
+      return error;
+
+  return error;
+} /*FIN - Cargar_Lin_Nomina_Generacion_aut*/
+
+
+
+/*=================================================================*/
+/* Function     : Insertar_EnviosLineasPersonas_IcRu               */
+/* Purpose      : Insertar una tupla en la tabla                   */
+/*                          ENVIOS_LINEAS_PERSONAS                 */
+/*                                                                 */
+/* Returns      :  TRUE = hay error , FALSE = todo bien            */
+/* Receives     :                                                  */
+/*      type        Name     I/O             Description           */
+/*   ---------  -----------  ---   --------------------------------*/
+/* Tnomaut                   I      info. de la nomina             */
+/* Tenvios_lineas_personas   I      info. de la linea              */
+/* Tienvios_lineas_personas  I      Indicadores                    */
+/* TPersonas                 I      info. de la persona            */
+/* TiPersonas                I      info. de la linea persona      */
+/*=================================================================*/
+int Insertar_EnviosLineasPersonas_IcRu( Tnomaut nomaut,
+                                        Tenvios_lineas_personas* e_l_p,
+                                        Tienvios_lineas_personas* ie_l_p,
+                                        TPersonas persona, TiPersonas ipersona)
+{
+  char  causa[100];
+  int   error = FALSE;
+
+  /* Obtengo el ID de la tabla Envios_Lineas_Personas */
+  EXEC SQL
+          SELECT (ELP_SEQ.nextval)
+          INTO :e_l_p->elp_id                                                   /* ELP_ID */
+          FROM DUAL;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog ( RAUT_GENERA_CARGAR_IC , "Insertar_EnviosLineasPersonas_IcRu", SELECT_ERR,
+                            " Error en select de elp_seq.nextval");
+    error = TRUE;
+    return error;
+  }
+
+  strcpy(e_l_p->apellido_1,persona.apellido_1);                                 /* APELLIDO_1 */
+  strcpy(e_l_p->apellido_2,persona.apellido_2);                                 /* APELLIDO_2 */
+  strcpy(e_l_p->nombre_1,persona.nombre_1);                                     /* NOMBRE_1 */
+  strcpy(e_l_p->nombre_2,persona.nombre_2);                                     /* NOMBRE_2 */
+  strcpy(e_l_p->fecha_nacimiento,persona.fecha_nacimiento);                     /* FECHA_NACIMIENTO */
+  sprintf(e_l_p->sexo, "%ld", persona.sexo);                                    /* SEXO */
+  sprintf(e_l_p->nacionalidad, "%ld", persona.nacionalidad);                    /* NACIONALIDAD */
+
+  /* seteo de los indicadores  */
+  ie_l_p->elp_id = 0;
+  ie_l_p->apellido_1= ipersona.iapellido_1;
+  ie_l_p->apellido_2= ipersona.iapellido_2;
+  ie_l_p->nombre_1= ipersona.inombre_1;
+  ie_l_p->nombre_2= ipersona.inombre_2;
+  ie_l_p->fecha_nacimiento= ipersona.ifecha_nacimiento;
+  ie_l_p->sexo= ipersona.isexo;
+  ie_l_p->nacionalidad= ipersona.inacionalidad;
+
+
+  /* Inserta en envios_lineas_personas  - ins_lin_nomina.pc */
+  error = ins_env_lin_per( *e_l_p, *ie_l_p);
+  if (error)
+  {
+    sprintf(causa,"Doc[%s] TipoD[%s] Origen[%ld]",nomaut.nro_documento,
+                   nomaut.tipo_documento, nomaut.pais_emisor_doc );
+    ErrorLog( RAUT_GENERA_CARGAR_IC , "Insertar_EnviosLineasPersonas_IcRu", INSERT_ERR, causa);
+    return error;
+  }
+
+  return error;  /* Inserta en envios_lineas_personas sin errores. */
+} /* Fin */
+
+
+/*=================================================================*/
+/* Function     : Insertar_EnviosLineasActividades_Ic              */
+/* Purpose      : Insertar una tupla en la tabla                   */
+/*                ENVIOS_LINEAS_ACTIVIDADES                        */
+/*                                                                 */
+/* Returns      :  TRUE = hay error , FALSE = todo bien            */
+/* Receives     :                                                  */
+/*  type        Name          I/O   Description                    */
+/* ---------  --------------  ---  --------------------------------*/
+/* Tnomaut                     I   info. de la nomina              */
+/* Tinomaut                    I   indicadores de valores Nulos    */
+/* Tenvios_lineas_actividades  I/O info. de la linea               */
+/* Tienvios_lineas_actividades I/O Indicadores de la linea         */
+/* long                        I   anio mes de generacion          */
+/* TEmpresas_nomaut            I   info. de la empresa             */
+/*=================================================================*/
+int Insertar_EnviosLineasActividades_Ic(Tnomaut nomaut,Tinomaut inomaut,
+                                        Tenvios_lineas_actividades* e_l_a,
+                                        Tienvios_lineas_actividades* ie_l_a,
+                                        int paanio_mes,
+                                        TEmpresas_nomaut emp_nomaut,
+                                        short *l_bool_egr)
+{
+    /* ------------------------------------------------ */
+    /*           Declaracion de Variables               */
+    /* ------------------------------------------------ */
+  int   error;
+  char  causaError[200];
+  long  vTipoRemuneracion, vCodExoneracion, vCausalBaja;
+  short vDiaBaja;
+
+    /* -------------------------------------------- */
+    /* Inicializo variables con valores por defecto */
+    /* -------------------------------------------- */
+  error             = FALSE;
+  causaError[0]     = '\0';
+  vTipoRemuneracion = 0; vCodExoneracion = 0; vCausalBaja = 0;
+  vDiaBaja          = 0;
+
+
+    /* ------------------------------------------------------------------------------------------ */
+    /*                  Obtengo CORRELATIVO para la Tabla Envios_Lineas_Actividades               */
+    /* ------------------------------------------------------------------------------------------ */
+  EXEC SQL
+      SELECT (ELA_SEQ.nextval)
+      INTO :e_l_a->ela_id                                                               /* ELA_ID */
+      FROM DUAL;
+    /* Capturo Errores */
+  if ( SQLGetError() != SQL_OK )
+  {
+    sprintf(causaError,"ERROR SQL [%d], en la obtención del Correlativo ELA_SEQ.", SQLGetError());
+    ErrorLog (RAUT_GENERA_CARGAR_IC, "Insertar_EnviosLineasActividades_Ic", SELECT_ERR, causaError);
+    return TRUE;
+  }
+    /* ------------------------------------------------------------------------------------------ */
+
+
+    /* ------------------------------------------------------------------------------------------ */
+    /*                                Obtengo CAUSAL de BAJA                                      */
+    /* ------------------------------------------------------------------------------------------ */
+  error = Obtener_Causal_Baja (   nomaut.causal_egreso, inomaut.i_causal_egreso,
+                                  nomaut.fecha_cese,    inomaut.i_fecha_cese,
+                                  paanio_mes,
+                                & vCausalBaja);
+  if ( error > 0 )
+      return error;
+
+    /* Si la vCausalBaja es 0 entonces no le corresponde baja en el anioMes que estamos generando */
+  if ( vCausalBaja == 0 )
+      *l_bool_egr = FALSE;
+  else
+      *l_bool_egr = TRUE;
+    /* ------------------------------------------------------------------------------------------ */
+
+
+    /* ------------------------------------------------------------------------------------------ */
+    /*                                  Obtengo DIA de BAJA                                       */
+    /* ------------------------------------------------------------------------------------------ */
+  error = Obtener_Dia_Baja(   nomaut.causal_egreso, inomaut.i_causal_egreso,
+                              nomaut.fecha_cese,    inomaut.i_fecha_cese,
+                              paanio_mes,
+                            & vDiaBaja);
+  if (error)
+      return error;
+    /* ------------------------------------------------------------------------------------------ */
+
+
+    /* ------------------------------------------------------------------------------------------ */
+    /*                             Obtengo TIPO de REMUNERACION                                   */
+    /* ------------------------------------------------------------------------------------------ */
+  error = Obtener_Tipo_Remuneracion_IcRu(   nomaut.vinculo_funcional,
+                                          & vTipoRemuneracion);
+  if (error > 0)
+     return error;
+    /* ------------------------------------------------------------------------------------------ */
+
+
+    /* ------------------------------------------------------------------------------------------ */
+    /*                             Obtengo CODIGO de EXONERACION                                  */
+    /* ------------------------------------------------------------------------------------------ */
+  error= Obtener_Codigo_Exo_Ic(   emp_nomaut,
+                                & vCodExoneracion);
+  if (error)
+     return error;
+    /* ------------------------------------------------------------------------------------------ */
+
+
+  /* -------------------------------------------------------------------------------------------- */
+  /*    Cargo ESTRUCTURA correspondiente a la Linea de ACTIVIDAD de la Persona                    */
+  /* -------------------------------------------------------------------------------------------- */
+  strcpy(e_l_a->fecha_desde,"");                                           /* FECHA_DESDE         */
+  strcpy(e_l_a->fecha_hasta,"");                                           /* FECHA_HASTA         */
+  sprintf(e_l_a->acumulacion_laboral,"%ld", nomaut.acumulacion_laboral);   /* ACUMULACION_LABORAL */
+      /*  La fecha_Ingreso se graba con formato YYYYMMDD  */
+  ConvertirFecha(nomaut.fecha_inicio, e_l_a->fecha_ingreso);               /* FECHA_INGRESO       */
+  strcpy(e_l_a->horas_semanales,"99");                                     /* HORAS_SEMANALES     */
+  sprintf(e_l_a->vinculo_funcional,"%d",nomaut.vinculo_funcional);         /* VINCULO_FUNCIONAL   */
+       /* SSA 34778 - CE obtenidos de GAFI - (no se genera mas con "99" fijo.)    */
+  sprintf(e_l_a->computos_especiales,"%d",nomaut.computo_especial);         /* COMPUTO_ESPECIAL   */
+  sprintf(e_l_a->causal_baja,"%ld",vCausalBaja);                           /* CAUSAL_BAJA         */
+  sprintf(e_l_a->dia_baja,"%d",vDiaBaja);                                  /* DIA_BAJA            */
+  strcpy(e_l_a->local_empresa,"");                                         /* LOCAL_EMPRESA       */
+  sprintf(e_l_a->tipo_remuneracion,"%ld",vTipoRemuneracion);               /* TIPO_REMUNERACION   */
+  sprintf(e_l_a->codigo_exoneracion, "%ld", vCodExoneracion);              /* CODIGO_EXONERACION  */
+
+  /* ------------------------------------------ */
+  /* Cargo ESTRUCTURA de INDICADORES de NULOS   */
+  /* ------------------------------------------ */
+  ie_l_a->ela_id              =  0;
+  ie_l_a->fecha_desde         = -1;
+  ie_l_a->fecha_hasta         = -1;
+  ie_l_a->acumulacion_laboral =  0;
+  ie_l_a->fecha_ingreso       =  0;
+  ie_l_a->horas_semanales     =  0;
+  ie_l_a->vinculo_funcional   =  0;
+  ie_l_a->computos_especiales =  0;
+  ie_l_a->causal_baja         =  0;
+  ie_l_a->dia_baja            =  0;
+  ie_l_a->local_empresa       = -1;
+  ie_l_a->tipo_remuneracion   =  0;
+  ie_l_a->codigo_exoneracion  =  0;
+
+
+  /* ------------------------------------------ */
+  /*  INSERTO Linea en ENVIO_LINEAS_ACTIVIDADES */
+  /* ------------------------------------------ */
+  error = ins_env_lin_act( *e_l_a, *ie_l_a);
+  if (error)
+  {
+    sprintf(causaError,"Doc[%s] TipoD[%s] Origen[%ld]",nomaut.nro_documento,
+                    nomaut.tipo_documento, nomaut.pais_emisor_doc );
+    ErrorLog( RAUT_GENERA_CARGAR_IC , "Insertar_EnviosLineasActividades_Ic", INSERT_ERR, causaError);
+    return error;
+  }
+
+  return error;  /* Inserta en envios_lineas_actividades sin errores. */
+} /* Fin */
+
+
+
+/*================================================================================================*/
+/* Function     : Insertar_EnviosLineasRemuneraciones_Ic                                          */
+/* Purpose      : Generar Informacion, Armar línea de Remuneracion de la Persona                  */
+/*                y grabar la línea en BOLSA (Envios_Lineas_Remuneraciones)                       */
+/*                                                                                                */
+/*                Para IC la única línea de Remuneración que se genera es la correspondiente al   */
+/*                SUELDO de la PERSONA (patrón)                                                   */
+/*                                                                                                */
+/* Returns      : int                                                                             */
+/*                FALSE => TODO OK                                                                */
+/*                > 600 => Error Funcional                                                        */
+/*                TRUE  => Error Grave (inesperado)                                               */
+/* Ssa          :                                                                                 */
+/* Receives     :                                                                                 */
+/*   type             Name        I/O             Description                                     */
+/* ----------  -----------------  ---   --------------------------------------------------------- */
+/* TEmpresas_nomaut emp_nomaut     I    Informacion de la EMPRESA.                                */
+/* Tnomaut      nomaut             I    Informacion de la PERSONA.                                */
+/* Tinomaut    inomaut             I    Indicadores de NULOS sobre info. de la PERSONA            */
+/* short       pBoolEgreso         I    Indicador logico para Fecha Egreso                        */
+/*                                      TRUE - La persona tiene Egreso en el Mes de cargo que se  */
+/*                                             está generando                                     */
+/*                                      FALSE - Si la Fecha de Egreso es Nula Ó no es nula pero no*/
+/*                                              se corresponde al mes de cargo generado           */
+/* Tenvios_lineas_remuneraciones * O    Línea de Remuneracion de la Persona                       */
+/* Tienvios_lineas_remuneraciones* O    Indicador NULOS sobre Línea de Remuneracion de la Persona */
+/*================================================================================================*/
+/* Historial de Modificaciones:                                                                   */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*  22850  22/05/2007  Robert Bozzo       Cambio x monotributo                                    */
+/*  25501  26/08/2009  Sergio Capretti    Se incorpora el cálculo de días en subsidios, lo cual   */
+/*                                        impacta: Dias Trabajados, Seguro Salud y Remuneracion   */
+/*  25583  14/12/2009  Sergio Capretti    Si SS de GAFI NOT IN {1,15,16,17,21,22,23,24,6} para    */
+/*                                        TC 91, generamos línea con SS = 1 -- ver funcion        */
+/*                                                                  "Ajustar_Seguro_Salud_IcRu"   */
+/*  27878  05/06/2012  Robert Bozzo       Se agrega parametro a Obtener_Dias_Trabajados_IcRu para */
+/*                                        los nuevos colectivos Mides (control por TC)            */
+/*  32969  31/05/2019  B.B.               Suministrar el VF a la funcion Ajustar_Seguro_Salud_IcRu*/
+/*  34554  03/03/2022  B.B.               cambia interfaz de la  Obtener_Rem_Imponible_Ic         */
+/*================================================================================================*/
+int Insertar_EnviosLineasRemuneraciones_Ic( TEmpresas_nomaut emp_nomaut,
+                                            Tnomaut nomaut,              Tinomaut inomaut,
+                                            short pBoolEgreso,
+                                            Tenvios_lineas_remuneraciones  * e_l_r,
+                                            Tienvios_lineas_remuneraciones * ie_l_r)
+{
+    /* ------------------------------------------------ */
+    /*           Declaracion de Variables               */
+    /* ------------------------------------------------ */
+  int    error;
+  char   causaError[200];
+  long   vELR_ID;
+  int    vDiasTrabajados, vDiasSubsidios, vHaySubsidios;
+  double vRemuneracion;
+  long   vSeguroSalud;
+
+    /* -------------------------------------------- */
+    /* Inicializo variables con valores por defecto */
+    /* -------------------------------------------- */
+  error               = FALSE;
+  causaError[0]       = '\0';
+  vELR_ID             = 0;
+  vDiasTrabajados     = 0;
+  vDiasSubsidios      = 0;    vHaySubsidios = FALSE; /* x defecto NO tiene días en subsidios */
+  vRemuneracion       = 0.00;
+  vSeguroSalud        = nomaut.seguro_salud;  /* x defecto pongo valor obtenido desde GAFI */
+
+
+    /* -------------------------------------------------------- */
+    /*  Obtengo el CORRELATIVO de Envios_Lineas_Remuneraciones  */
+    /* -------------------------------------------------------- */
+  EXEC SQL
+        SELECT (ELR_SEQ.nextval)
+        INTO :vELR_ID
+        FROM DUAL;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    sprintf(causaError,"ERROR SQL [%d], en la obtención del Correlativo ELR_SEQ.", SQLGetError());
+    ErrorLog (RAUT_GENERA_CARGAR_IC,"Insertar_EnviosLineasRemuneraciones_Ic",SELECT_ERR,causaError);
+    return TRUE;
+  }
+
+    /* ---------------------------------------------------------------- */
+    /*             Obtengo los DIAS TRABAJADOS de la PERSONA            */
+    /*                                                                  */
+    /*  Adicionalmente se calculan los DIAS en SUBSIDIOS de la Persona  */
+    /* ---------------------------------------------------------------- */
+  error = Obtener_Dias_Trabajados_IcRu(   emp_nomaut.tit_nro_int_emp,       /* NRO EMPRESA        */
+                                          emp_nomaut.tit_cod_caja,          /* CAJA               */
+                                          emp_nomaut.anio_mes_desde,        /* MES CARGO          */
+                                          nomaut.pers_identificador,        /* PERS IDENTIFICADOR */
+                                          nomaut.acumulacion_laboral,       /* ACUM. LABORAL      */
+                                          nomaut.vinculo_funcional,         /* VINCULO FUNCIONAL  */
+                                          nomaut.fecha_inicio,              /* FECHA INGRESO      */
+                                          nomaut.fecha_cese, pBoolEgreso,   /* FECHA EGRESO       */
+                                          emp_nomaut.tipo_contribuyente,    /* 27878 - Necesito el TC */
+                                        & vDiasTrabajados,            /* OUT - DIAS TRABAJADOS    */
+                                        & vDiasSubsidios);            /* OUT - DIAS en SUBSIDIOS  */
+  if ( error ) return error;
+
+
+    /* Si se encontraron Dias en Subsidio SETEO la FLAG correspondiente */
+  if ( vDiasSubsidios > 0 )  vHaySubsidios = TRUE;
+
+
+    /* ------------------------------------------------- */
+    /*  Obtengo la REMUNERACION IMPONIBLE de la PERSONA  */
+    /* ------------------------------------------------- */
+  error = Obtener_Rem_Imponible_Ic(   emp_nomaut.tit_nro_int_emp,        /* EMPRESA               */
+                                      emp_nomaut.tit_nro_int_contr,      /* NRO CONTRIBUYENTE - Desde Ssa 34554 */
+                                      emp_nomaut.tit_cod_caja,           /* APORTACION            */
+                                      emp_nomaut.anio_mes_desde,         /* MES CARGO             */
+                                      emp_nomaut.tipo_contribuyente,     /* TIPO CONTRIBUYENTE    */
+                                      nomaut.pers_identificador,         /* IDENTIFICADOR PERSONA */
+                                      nomaut.acumulacion_laboral,        /* ACUMULACION LABORAL   */
+                                      nomaut.vinculo_funcional,          /* VINCULO FUNCIONAL     */
+                                      nomaut.fecha_inicio,               /* FECHA INGRESO         */
+                                      nomaut.fecha_cese,  pBoolEgreso,   /* FECHA EGRESO          */
+                                      vHaySubsidios,                     /* FLAG de SUBSIDIOS     */
+                                    & vRemuneracion);             /* OUT - REMUNERACION IMPONIBLE */
+  if ( error > 0 )  /* Puede devolver errores funcionales */
+      return error;
+
+
+    /* ------------------------------------------------------------------------------------------ */
+    /*                  Se realiza AJUSTE del SEGURO de SALUD de la PERSONA                       */
+    /*   (se considera EXCEPCION de Seguro de Salud 6)                                            */
+    /*   (se considera que para TC 91 -> SS debe ser in {1,15,16,17,21,22,23,24,6} )              */
+    /* ------------------------------------------------------------------------------------------ */
+  error = Ajustar_Seguro_Salud_IcRu(   emp_nomaut.tit_nro_int_emp,   /* NRO EMPRESA               */
+                                       emp_nomaut.tit_nro_int_contr, /* NRO CONTRIBUYENTE         */
+                                       emp_nomaut.tit_cod_caja,      /* CAJA                      */
+                                       emp_nomaut.anio_mes_desde,    /* MES CARGO                 */
+                                       nomaut.pers_identificador,    /* PERS IDENTIFICADOR        */
+                                       nomaut.acumulacion_laboral,   /* ACUMULACION LABORAL       */
+                                       vHaySubsidios,                /* FLAG si HAY o no SUBSIDIOS*/
+                                       vDiasTrabajados,              /* DIAS TRABAJADOS           */
+                                       vRemuneracion,                /* REMUNERACION IMPONIBLE    */
+                                       emp_nomaut.tipo_contribuyente,/* TIPO de CONTRIBUYENTE     */
+                                       nomaut.vinculo_funcional,       /*  Ssa 32969  */
+                                     & vSeguroSalud);       /* IN-OUT - SEGURO de SALUD           */
+  if ( error ) return error;
+
+
+  /* -------------------------------------------------------------------------------------------- */
+  /* Cargo ESTRUCTURA correspondiente a la Linea de REMUNERACION de la Persona                    */
+  /* -------------------------------------------------------------------------------------------- */
+  e_l_r->elr_id = vELR_ID;                                              /* ELR_ID                 */
+  sprintf(e_l_r->acumulacion_laboral,"%d", nomaut.acumulacion_laboral); /* ACUMULACION_LABORAL    */
+  strcpy(e_l_r->concepto,"1");                                          /* CONCEPTO               */
+  sprintf(e_l_r->remuneracion_imponible,"%.2f",vRemuneracion);          /* REMUNERACION_IMPONIBLE */
+  strcpy(e_l_r->categoria,"");                                          /* CATEGORIA              */
+  sprintf(e_l_r->dias_trabajados,"%d",vDiasTrabajados);                 /* DIAS_TRABAJADOS        */
+  strcpy(e_l_r->horas_trabajadas,"0");                                  /* HORAS_TRABAJADAS       */
+  strcpy(e_l_r->asignaciones_familiares,"N");                           /* ASIGNACIONES_FAMILIARES*/
+  strcpy(e_l_r->caja_actividad,"");                                     /* CAJA_ACTIVIDAD         */
+  strcpy(e_l_r->jornal,"");                                             /* JORNAL                 */
+  strcpy(e_l_r->otros_haberes,"");                                      /* OTROS_HABERES          */
+  strcpy(e_l_r->empresa_habilitante,"");                                /* EMPRESA_HABILITANTE    */
+  sprintf(e_l_r->seguro_salud,"%ld",vSeguroSalud);                      /* SEGURO_SALUD           */
+
+  /* ------------------------------------------ */
+  /* Cargo ESTRUCTURA de INDICADORES de NULOS   */
+  /* ------------------------------------------ */
+  ie_l_r->elr_id                  =  0;
+  ie_l_r->acumulacion_laboral     =  0;
+  ie_l_r->concepto                =  0;
+  ie_l_r->remuneracion_imponible  =  0;
+  ie_l_r->categoria               = -1;
+  ie_l_r->dias_trabajados         =  0;
+  ie_l_r->horas_trabajadas        =  0;
+  ie_l_r->asignaciones_familiares =  0;
+  ie_l_r->caja_actividad          = -1;
+  ie_l_r->jornal                  = -1;
+  ie_l_r->otros_haberes           = -1;
+  ie_l_r->empresa_habilitante     = -1;
+  ie_l_r->seguro_salud            =  0;
+
+
+  /* --------------------------------------------- */
+  /*  INSERTO Linea en ENVIO_LINEAS_REMUNERACIONES */
+  /* --------------------------------------------- */
+  error = ins_env_lin_rem( *e_l_r, *ie_l_r);
+  if (error)
+  {
+    sprintf(causaError,"ERROR, Documento[%s] TipoDocumento[%s] PaisDocumento[%ld]",
+                  nomaut.clave_per, nomaut.tipo_documento, nomaut.pais_emisor_doc );
+    ErrorLog( RAUT_GENERA_CARGAR_IC ,"Insertar_EnviosLineasRemuneraciones_Ic", INSERT_ERR, causaError);
+    return error;
+  }
+
+  return error;  /* Inserta en envios_lineas_remuneraciones sin errores. */
+
+} /* Fin */
+
+
+
+/*=================================================================*/
+/* Function     : Insertar_EnviosLineas                            */
+/* Purpose      :                                                  */
+/*                                                                 */
+/*                                                                 */
+/* Returns      :  TRUE = hay error , FALSE = todo bien            */
+/* Receives     :                                                  */
+/*      type        Name     I/O             Description           */
+/*   ---------  -----------  ---   --------------------------------*/
+/* Tnomaut                     I    info. de la nomina             */
+/* long                        I    id_envio                       */
+/* Tenvios_lineas              I    info. de la linea              */
+/* Tienvios_lineas             I    Indicadores                    */
+/* char*                       I    nro_documento en Fmto RNom     */
+/* long                        I    anio mes generacion nomina     */
+/* long                        I    id_linea                       */
+/* short                       I    tipo de registro               */
+/*=================================================================*/
+
+int Insertar_EnviosLineas(  Tnomaut nomaut,
+                            long pid_envio,
+                            Tenvios_lineas *e_l, Tienvios_lineas *ie_l,
+                            char * pnro_doc,
+                            int    paanio_mes,
+                            long   pid_linea,
+                            short  ptiporeg)
+{
+  int error = FALSE;
+
+  e_l->en_ec_id_envio   = pid_envio;
+  e_l->en_anio_mes      = paanio_mes;
+  e_l->nro_linea        = nro_linea;
+  e_l->nro_linea_decl   = nro_decl_linea;
+  strcpy(e_l->tipo_documento,nomaut.tipo_documento);
+  strcpy(e_l->documento, pnro_doc);
+  sprintf(e_l->origen,"%ld", nomaut.pais_emisor_doc);
+  strcpy(e_l->fecha_transferencia_distrib,"");
+
+  ie_l->en_ec_id_envio              =  0;
+  ie_l->en_anio_mes                 =  0;
+  ie_l->nro_linea                   =  0;
+  ie_l->nro_linea_decl              =  0;
+  ie_l->tipo_documento              =  0;
+  ie_l->documento                   =  0;
+  ie_l->origen                      =  0;
+  ie_l->fecha_transferencia_distrib = -1;
+
+  switch (ptiporeg)
+  {
+    case PERSONAL:      e_l->ela_ela_id   =  0;
+                        e_l->elp_elp_id   =  pid_linea;
+                        e_l->elr_elr_id   =  0;
+                        ie_l->ela_ela_id  = -1;
+                        ie_l->elp_elp_id  =  0;
+                        ie_l->elr_elr_id  = -1;
+                        break;
+
+    case ACTIVIDAD:     e_l->ela_ela_id   =  pid_linea;
+                        e_l->elp_elp_id   =  0;
+                        e_l->elr_elr_id   =  0;
+                        ie_l->ela_ela_id  =  0;
+                        ie_l->elp_elp_id  = -1;
+                        ie_l->elr_elr_id  = -1;
+                        break;
+
+    case REMUNERACION:  e_l->ela_ela_id   =  0;
+                        e_l->elp_elp_id   =  0;
+                        e_l->elr_elr_id   =  pid_linea;
+                        ie_l->ela_ela_id  = -1;
+                        ie_l->elp_elp_id  = -1;
+                        ie_l->elr_elr_id  =  0;
+                        break;
+  }
+
+  error = ins_env_lin( *e_l, *ie_l);
+  if ( error == TRUE )
+     return error;  /* Hubo error en B.D. al insertar en la tabla  */
+
+  return error;   /* Inserta en envios_lineas sin errores. */
+
+} /* Fin */
+
+
+/* EOF */
+
+

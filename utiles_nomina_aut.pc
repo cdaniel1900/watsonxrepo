@@ -1,0 +1,433 @@
+static char *_IDFUENTE="@(#) mklivzov /net/soft_desa/recaudacion/raut/raut_genera/fuentes/17166/utiles_nomina_aut.pc 26-03-02 05-10-04 10:41:56 /net/soft_desa/recaudacion/raut/raut_genera/fuentes/17166";
+/**********************************************************************/
+/*------------------- General Information ----------------------------*/
+/*                                                                    */
+/* Source File Name : utiles_nomina_aut.pc                            */
+/* Project      : BPS                                                 */
+/* Module       :                                                     */
+/* Release      : 1.0 	                                              */
+/* Author       : Bruno Bongiovanni                                   */
+/* Date         : Martes 26 Marzo 2002                                */
+/* Purpose      : Funciones complementarias para la generacion de     */
+/*                los datos de la nomina automatica                   */
+/*                                                                    */
+/* ------------------ Technical Information ------------------------- */
+/*                                                                    */
+/* PreCompiler      : Pro*C/C++: Release 2.2.4.0.0                    */
+/* Compiler         :                                                 */
+/*                                                                    */
+/* ------------------------ Contents -------------------------------- */
+/*                                                                    */
+/* ------------------------ History --------------------------------- */
+/*                                                                    */
+/* History of changes   : (SSAs)                                      */
+/*                                                                    */
+/*    Date    Author              Description                         */
+/*  --------  ------------------- ----------------------------------- */
+/* 26/03/2002 Bruno Bongiovanni   Primeras Funciones    ( SSA 11974)  */
+/**********************************************************************/
+
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include "bps_proc.h"
+#include "utiles_nomina_aut.h"
+
+
+
+/*============================================================================*/
+/* Function : Obtengo_Parametros_Prorrateo_Sd                                 */
+/* Purpose  : obtiene todos los valores necesarios para aplicar la            */
+/*            formula del prorrateo.                                          */
+/*                                                                            */
+/* Returns  :                                                                 */
+/* Receives :                                                                 */
+/*  type        Name         I/O   Description                                */
+/*   ---------  -----------  ---   -------------------------------------------*/
+/*  char *      FechaInicio    I   Fecha ingreso persona segun GAFI           */
+/*                                 (formato de la base DD-MMM-YYYY)           */
+/*  long        CausalEgreso   I   Causal de egreso segun GAFI                */
+/*  short       i_CausalEgreso I   Indicador para Nulo                        */
+/*  char *      FechaCese      I   Fecha Fin Actividad de la persona - GAFI   */
+/*                                 (formato de la base DD-MMM-YYYY)           */
+/*  short       i_FechaCese    I   Indicador para valor Nulo                  */
+/*  long        AnioMesProceso I   AnioMes de generacion de la nomina         */
+/*  int *       Dia_Inicial    O   Dia inicial actividad para el AnioMes      */
+/*  int *       Dia_Final      O   Dia final de actividad para el AnioMes     */
+/*  int *       Dias_Mes       O   Cantidad de dias del Mes                   */
+/*============================================================================*/
+void Obtengo_Parametros_Prorrateo_Sd (char* FechaInicio,
+                                      long  CausalEgreso, short i_CausalEgreso,
+                                      char* FechaCese, short i_FechaCese,
+                                      int  AnioMesProceso,
+                                      int* Dia_Inicial,
+                                      int* Dia_Final,
+                                      int* Dias_Mes )
+{
+  int    anio_solo, mes_solo;
+  int    dia_ingreso_persona, dia_fin_mes;
+  char   strfechainicio[12];
+  short  dia_baja_persona;
+  int    error;
+  int   fecha_inicio_num, ames_fecha_inicio;
+  div_t aux;
+
+  /*  FUNCIONES NECESARIAS PARA OBTENER LA CANTIDAD DE DIAS DEL MES */
+  error=  SepararAnioMes( AnioMesProceso, &anio_solo, &mes_solo);
+  /* En dia_fin_mes obtengo la cant. total de dias del mes*/
+  dia_fin_mes= DiasMes( mes_solo, anio_solo);
+
+
+  /* Obtener el Dia de Egreso de la Persona correspondiente al AnioMes de cargo */
+  error= Obtener_Dia_Baja( CausalEgreso, i_CausalEgreso,
+                           FechaCese, i_FechaCese,
+                           AnioMesProceso,
+                           &dia_baja_persona);
+
+  /* SENTENCIAS NECESARIAS PARA OBTENER el dia de Ingreso de la persona
+     correspondiente al AnioMes de cargo    */
+  error= ConvertirFecha( FechaInicio, strfechainicio);
+  fecha_inicio_num= atoi(strfechainicio);
+  aux = div( fecha_inicio_num, 100);
+  ames_fecha_inicio= aux.quot;
+
+
+  /* Si Ingreso en el Mes de Cargo => se debe tomar ese dia de Ingreso
+     como el adecuado para prorratear los jornales */
+  if ( ames_fecha_inicio == AnioMesProceso)
+      dia_ingreso_persona= aux.rem;   /* Ingresa en el AnioMesProceso */
+  else
+      dia_ingreso_persona= 1;  /* primer dia del mes */
+
+
+  /* Si Egreso en el Mes de Cargo => se debe tomar ese dia de Egreso
+     como el adecuado para prorratear los jornales */
+  if ( dia_baja_persona == 0 )
+      dia_baja_persona= dia_fin_mes;   /* No egreso en el AnioMesProceso */
+
+  #ifdef _DEPURACION_FINA_
+    printf("Obtengo_Parametros_Prorrateo_Sd -- Dia_Inicial [%ld] Dia_Final [%ld] Dias_Mes [%ld]\n",
+            dia_ingreso_persona,dia_baja_persona,dia_fin_mes);
+  #endif
+
+  *Dia_Inicial= dia_ingreso_persona;
+  *Dia_Final=   dia_baja_persona;
+  *Dias_Mes=    dia_fin_mes;
+}
+
+
+/*============================================================================*/
+/* Function : Prorrateo_Jornales_Sd_Decimales                                 */
+/* Purpose  : Funcion principal para invocar al prorrateo de Jornales         */
+/*            solo para la aportacion Servicio Domestico.                     */
+/*                                                                            */
+/* Returns  : double                                                          */
+/*            Devuelve la cantidad prorrateada de Jornales, como un           */
+/*            valor real, con 2 digitos decimales.                            */
+/* Receives :                                                                 */
+/*  type        Name         I/O   Description                                */
+/*   ---------  -----------  ---   -------------------------------------------*/
+/*  long        Cant_Jrs       I   Cantidad Jornales registrada en el SDF     */
+/*  char *      FechaInicio    I    Fecha ingreso persona Atyr                */
+/*                                  (formato de la base DD-MMM-YYYY)          */
+/*  long        CausalEgreso   I    Causal de egreso ATyR                     */
+/*  short       i_CausalEgreso I    Indicador para Nulo                       */
+/*  char *      FechaCese      I    Fecha Fin Actividad de la persona         */
+/*                                  (formato de la base DD-MMM-YYYY)          */
+/*  short       i_FechaCese    I    Indicador para valor Nulo                 */
+/*  long        AnioMesProceso I   AnioMes de generacion de la nomina         */
+/*  int         Cant_dias_subs I   Cant. de Dias en Subsidio                  */
+/*============================================================================*/
+double Prorrateo_Jornales_Sd_Decimales(long  Cant_Jrs,
+                                       char* FechaInicio,
+                                       long  CausalEgreso, short i_CausalEgreso,
+                                       char* FechaCese, short i_FechaCese,
+                                       int  AnioMesProceso,
+                                       int Cant_dias_subsidiados )
+{
+  double jornales_prorr;
+  int    dia_inicial, dia_final, dias_mes;
+  int    dias_calendario_trab = 0;
+
+  Obtengo_Parametros_Prorrateo_Sd (FechaInicio,
+                                   CausalEgreso, i_CausalEgreso,
+                                   FechaCese, i_FechaCese,
+                                   AnioMesProceso,
+                                   &dia_inicial,
+                                   &dia_final,
+                                   &dias_mes );
+
+
+  /* Calculo la cantidad de dias trabajados*/
+  /****************************************************/
+  /* Primero calculo los dias calendario trabajados, esto es incluyendo
+     sabados, domingos, feriados, etc.
+     Luego a estos dias le resto los dias en subsidios. */
+
+  /*  el "abs" esta por si hay inconsistencia en T_Forma_Pago_Domestica,
+      solo para que por lo menos no calcule con monto negativo */
+  dias_calendario_trab = abs(dia_final - dia_inicial) + 1;
+
+  dias_calendario_trab = dias_calendario_trab - Cant_dias_subsidiados;
+  if (dias_calendario_trab < 0)
+  {
+    dias_calendario_trab = 0;
+  }
+
+  /* Realizo el Prorrateo de los Jornales */
+  /****************************************************************************/
+  jornales_prorr = (double) dias_calendario_trab * Cant_Jrs / dias_mes;
+  /****************************************************************************/
+
+  #ifdef _DEPURACION_FINA_
+    printf("SD - Prorrateo: dias_calendario_trab = diasCal_Tr[%d] - diasSubsidio [%d]\n",
+                    dias_calendario_trab, Cant_dias_subsidiados);
+    printf("SD - Prorrateo: diasCal_Tr[%d] * Jorns [%d] / DiasMes[%d] = cant_jor_prorr [%f]\n",
+                  dias_calendario_trab, Cant_Jrs, dias_mes, jornales_prorr);
+  #endif
+
+  /* Obtengo los Jornales Prorrateados como un real con 2 digitos decimales*/
+  jornales_prorr= DecFix( jornales_prorr , 2);
+
+  #ifdef _DEPURACION_FINA_
+    printf("SD - Prorrateo: cant_jor_prorr con 2 digitos decimales = [%f]\n",
+                jornales_prorr);
+  #endif
+
+ return jornales_prorr;
+}
+
+
+/*============================================================================*/
+/* Function : Prorrateo_Jornales_Sd_Entero                                    */
+/* Purpose  : Funcion principal para invocar al prorrateo de Jornales         */
+/*            solo para la aportacion Servicio Domestico.                     */
+/*                                                                            */
+/* Returns  : int.                                                            */
+/*            Devuelve la cantidad prorrateada de Jornales, como un           */
+/*            valor entero.                                                   */
+/* Receives :                                                                 */
+/*  type        Name         I/O   Description                                */
+/*   ---------  -----------  ---   -------------------------------------------*/
+/*  long        Cant_Jrs       I   Cantidad Jornales registrada en el SDF     */
+/*  char *      FechaInicio    I    Fecha ingreso persona Atyr                */
+/*                                  (formato de la base DD-MMM-YYYY)          */
+/*  long        CausalEgreso   I    Causal de egreso ATyR                     */
+/*  short       i_CausalEgreso I    Indicador para Nulo                       */
+/*  char *      FechaCese      I    Fecha Fin Actividad de la persona         */
+/*                                  (formato de la base DD-MMM-YYYY)          */
+/*  short       i_FechaCese    I    Indicador para valor Nulo                 */
+/*  long        AnioMesProceso I   AnioMes de generacion de la nomina         */
+/*  int         Cant_dias_subs I   Cant. de Dias en Subsidio                  */
+/*============================================================================*/
+int Prorrateo_Jornales_Sd_Entero (long  Cant_Jrs,
+                                  char *  FechaInicio,
+                                  long CausalEgreso, short i_CausalEgreso,
+                                  char * FechaCese,  short i_FechaCese,
+                                  int  AnioMesProceso,
+                                  int cant_dias_subsidiados )
+{
+  double jornales_prorr_dec;
+  int    jornales_prorr_ent;
+
+  /* Calculo los Jornales Prorrateados con 2 digitos decimales */
+  jornales_prorr_dec= Prorrateo_Jornales_Sd_Decimales
+                              ( Cant_Jrs,
+                                FechaInicio,
+                                CausalEgreso, i_CausalEgreso,
+                                FechaCese, i_FechaCese,
+                                AnioMesProceso,
+                                cant_dias_subsidiados );
+
+  /* Obtengo el Valor entero de los Jornales */
+  if ( jornales_prorr_dec < 1 )
+  {
+      /* Si es 0 devuelvo 0
+         Si 0 < x < 1 devuelvo 1*/
+      jornales_prorr_ent= (int) ceil( jornales_prorr_dec );
+  }
+  else
+  {
+      /* Si 1 >= x devuelvo el entero mas cercano */
+      jornales_prorr_ent =  rint( round_a(jornales_prorr_dec,2) ); 
+  }
+
+ return jornales_prorr_ent;
+
+}
+
+
+
+/*============================================================================*/
+/* Function : Prorrateo_Dias_Trabajados_Sd_Entero                             */
+/* Purpose  : Funcion principal para invocar al prorrateo de Dias Trabajados  */
+/*            solo para la aportacion Servicio Domestico.                     */
+/*            SSA 31831: agrega parametro argCantJrs para partir de los jor-  */
+/*                       nales registrados en el SDF y no tomar 30 Fijo.      */
+/*                                                                            */
+/* Returns  : int.                                                            */
+/*            Devuelve la cantidad prorrateada de dias trabajados, como un    */
+/*            valor entero.                                                   */
+/* Receives :                                                                 */
+/*  type        Name         I/O   Description                                */
+/*   ---------  -----------  ---   -------------------------------------------*/
+/*  long        argCantJrs     I   Cantidad Jornales registrada en el SDF     */
+/*  char *      FechaInicio    I    Fecha ingreso persona Atyr                */
+/*                                  (formato de la base DD-MMM-YYYY)          */
+/*  long        CausalEgreso   I    Causal de egreso ATyR                     */
+/*  short       i_CausalEgreso I    Indicador para Nulo                       */
+/*  char *      FechaCese      I    Fecha Fin Actividad de la persona         */
+/*                                  (formato de la base DD-MMM-YYYY)          */
+/*  short       i_FechaCese    I    Indicador para valor Nulo                 */
+/*  long        AnioMesProceso I   AnioMes de generacion de la nomina         */
+/*  int         Cant_dias_subs I   Cant. de Dias en Subsidio                  */
+/*============================================================================*/
+int Prorrateo_Dias_Trabajados_Sd_Entero (long  argCantJrs,
+                                         char *FechaInicio,
+                                         long  CausalEgreso, short i_CausalEgreso,
+                                         char *FechaCese,   short i_FechaCese,
+                                         int  AnioMesProceso,
+                                         int   cant_dias_subsidiados)
+{
+ int    dia_inicial, dia_final, dias_mes;
+ int    dias_trab_mes;
+ int    dias_prorr_ent;
+ double dias_prorr;
+ 
+  /* Obtengo los parámetros para el Prorrateo */
+  Obtengo_Parametros_Prorrateo_Sd (FechaInicio,
+                                   CausalEgreso, i_CausalEgreso,
+                                   FechaCese, i_FechaCese,
+                                   AnioMesProceso,
+                                   &dia_inicial, &dia_final, &dias_mes);
+
+  /* Calculo los Dias Calendario Trabajados, esto es incluyendo
+     sabados, domingos, feriados, etc.
+     Luego a estos dias le resto los dias en subsidios. */
+  dias_trab_mes = abs(dia_final - dia_inicial) + 1;
+
+  #ifdef _DEPURACION_FINA_
+    printf("Prorrateo Dias -- Dias_Trab_Mes = ( dia_final [%ld] - dia_inicial [%ld] ) +1 \n",
+            dia_final, dia_inicial);
+    printf("Prorrateo Dias -- Dias_Trab_Mes = dias_trab_mes [%ld] - Cant_Dias_Subsidiados [%ld]\n",
+              dias_trab_mes, cant_dias_subsidiados);
+  #endif
+
+  dias_trab_mes = (dias_trab_mes - cant_dias_subsidiados);
+  if (dias_trab_mes < 0)
+  {
+    dias_trab_mes = 0;
+  }
+  
+  /* Realizo Prorrateo de los días trabajados, partiendo de los Jornales registrados en SDF */
+  /*    (Antes del SSA 31831 se prorrateaba partiendo del valor fijo de 30 Jornales)        */
+  dias_prorr = (dias_trab_mes * argCantJrs) / (double) dias_mes;
+  if ( dias_prorr < 1 )
+  {
+      /* Si es 0 devuelvo 0
+         Si 0 < x < 1 devuelvo 1*/
+      dias_prorr_ent= (int) ceil( dias_prorr );
+  }
+  else
+  {
+      /* Si 1 >= x devuelvo el entero mas cercano */
+      dias_prorr_ent = rint( round_a(dias_prorr,2) );
+  }
+
+  #ifdef _DEPURACION_FINA_
+    printf("Prorrateo Dias -- Dias Prorrateados (double) [%f]  =  (dias_trab_mes [%ld] * 30) / dias_mes [%ld]\n",
+              dias_prorr, dias_trab_mes,dias_mes);
+    printf("Prorrateo Dias -- Dias Prorrateados (int) [%ld]\n",dias_prorr_ent);
+  #endif
+  
+ return dias_prorr_ent;
+}
+
+
+/*============================================================================*/
+/* Function : Prorrateo_Horas_Semanales_Sd_Entero                             */
+/* Purpose  : Funcion principal para invocar al prorrateo de Horas            */
+/*            solo para la aportacion Servicio Domestico.                     */
+/*                                                                            */
+/* Returns  : int.                                                            */
+/*            Devuelve la cantidad prorrateada de dias trabajados, como un    */
+/*            valor entero.                                                   */
+/* Receives :                                                                 */
+/*  type        Name         I/O   Description                                */
+/*   ---------  -----------  ---   -------------------------------------------*/
+/*  char *      FechaInicio    I    Fecha ingreso persona Atyr                */
+/*                                  (formato de la base DD-MMM-YYYY)          */
+/*  long        CausalEgreso   I    Causal de egreso ATyR                     */
+/*  short       i_CausalEgreso I    Indicador para Nulo                       */
+/*  char *      FechaCese      I    Fecha Fin Actividad de la persona         */
+/*                                  (formato de la base DD-MMM-YYYY)          */
+/*  short       i_FechaCese    I    Indicador para valor Nulo                 */
+/*  long        AnioMesProceso I   AnioMes de generacion de la nomina         */
+/*  int         Cant_dias_subs I   Cant. de Dias en Subsidio                  */
+/*============================================================================*/
+int Prorrateo_Horas_Semanales_Sd_Entero (long  HrsSemanales,
+                                         char *FechaInicio,
+                                         long  CausalEgreso, short i_CausalEgreso,
+                                         char *FechaCese,   short i_FechaCese,
+                                         int  AnioMesProceso,
+                                         int   cant_dias_subsidiados)
+{
+
+ int    dia_inicial, dia_final, dias_mes;
+ int    dias_trab_mes;
+ int    hs_prorr_ent;
+ double hs_prorr;
+
+
+  /* Obtengo los parámetros para el Prorrateo */
+  Obtengo_Parametros_Prorrateo_Sd (FechaInicio,
+                                   CausalEgreso, i_CausalEgreso,
+                                   FechaCese, i_FechaCese,
+                                   AnioMesProceso,
+                                   &dia_inicial, &dia_final, &dias_mes);
+
+
+  /* Calculo los Dias Calendario Trabajados, esto es incluyendo
+     sabados, domingos, feriados, etc.
+     Luego a estos dias le resto los dias en subsidios. */
+  dias_trab_mes= abs(dia_final - dia_inicial) + 1;
+
+  #ifdef _DEPURACION_FINA_
+    printf("Prorrateo Horas -- Dias_Trab_Mes = ( dia_final [%ld] - dia_inicial [%ld] ) +1 \n",
+            dia_final, dia_inicial);
+    printf("Prorrateo Horas -- Dias_Trab_Mes = dias_trab_mes [%ld] - Cant_Dias_Subsidiados [%ld]\n",
+              dias_trab_mes, cant_dias_subsidiados);
+  #endif
+
+  dias_trab_mes = (dias_trab_mes - cant_dias_subsidiados);
+  if (dias_trab_mes < 0)
+  {
+    dias_trab_mes = 0;
+  }
+
+
+  /* Realizo el Prorrateo de las horas*/
+  hs_prorr = (dias_trab_mes * HrsSemanales) / (double)dias_mes;
+  if ( hs_prorr < 1 )
+  {
+      /* Si es 0 devuelvo 0
+         Si 0 < x < 1 devuelvo 1*/
+      hs_prorr_ent= (int) ceil( hs_prorr );
+  }
+  else
+  {
+      /* Si 1 >= x devuelvo el entero mas cercano */
+      hs_prorr_ent = rint( round_a(hs_prorr,2) );
+  }
+
+  #ifdef _DEPURACION_FINA_
+    printf("Prorrateo Horas -- Horas Prorrateadas (double) [%f]  =  (dias_trab_mes [%ld] * HorasSemanales [%ld]) / dias_mes [%ld]\n",
+              hs_prorr, dias_trab_mes,HrsSemanales,dias_mes);
+    printf("Prorrateo Horas -- Horas Prorrateadas (int) [%ld]\n",hs_prorr_ent);
+  #endif
+
+ return hs_prorr_ent;
+}
+
+
+

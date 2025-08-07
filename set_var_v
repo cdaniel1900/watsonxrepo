@@ -1,0 +1,4 @@
+export DISTRIB_ERROR_LOG=$PWD/Distrib_Errors.log
+export RECAU_BIN_DIR=$PWD
+export DIR_TRAB_GLOBAL=$PWD
+export RECAU_NOMINAS_DIR=$PWD

@@ -1,0 +1,1033 @@
+/**************************************************************************************************/
+/* ---------------------------------- General Information --------------------------------------- */
+/*                                                                                                */
+/* Source File Name : rur_rem_patron_fictos.pc                                                    */
+/* Project    : BPS                                                                               */
+/* Module     : Recaudacion - RUR - Nominas Automaticas - RAUT_GENERA                             */
+/* Release    : 1.0                                                                               */
+/* Author     : Sergio Capretti                                                                   */
+/* Date       : Martes 15 de Setiembre de 2009                                                    */
+/* Purpose    : Funciones para calcular la remuneración de los patrones de Industria y Comercio   */
+/*              según Fictos.                                                                     */
+/*                                                                                                */
+/* ---------------------------------- Technical Information ------------------------------------- */
+/*                                                                                                */
+/* PreCompiler  : Oracle Pro*C/C++: Release 9.2.0.8.0                                             */
+/* Compiler     : IBM xlC C/C++ 5.0.1.0                                                           */
+/*                                                                                                */
+/* ---------------------------------------- Contents -------------------------------------------- */
+/*                                                                                                */
+/* Functions    :                                                                                 */
+/*                                                                                                */
+/* ---------------------------------------- History --------------------------------------------- */
+/*                                                                                                */
+/* History of changes   :                                                                         */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*  25501  15/09/2009  Sergio Capretti    Versión Inicial                                         */
+/*  27804  09/02/2012  Sergio Capretti    Incorporación MONOTRIBUTO MIDES - Opcion Fictos = 'D'   */
+/*  33311   30/12/2019  B.B.               Empresas de tipo SAS. Nuevos VFS y Opcion 'S'          */
+/*  34459  20/12/2021   B.B.              Incorporación MONOTRIBUTO para Personas privadas de     */
+/*                                             libertad - Opcion Fictos = 'P'                     */
+/*  34554  02/03/2022   B.B.              Dejar de acceder a T_Sueldo_Ficto_Atyr para ir al       */
+/*                                            modelo nuevo  ==> Rce_Sueldo_Ficto                  */
+/*================================================================================================*/
+
+#include <stdio.h>
+#include <string.h>
+#include "bps_proc.h"
+#include "rur_rem_patron_fictos.h"
+#include "rur_valsubsidios.h"
+#include "rnom_defines_nomaut.h"
+#include "rur_utils.h"
+
+#define RUR_REM_PATRON_FICTOS "rur_rem_patron_fictos"
+
+
+
+/*================================================================================================*/
+/* Function : Obtener_Rem_Patron_Fictos                                                           */
+/* Purpose  : Realiza el calculo de la Remuneración Imponible para una Persona/AnioMes según la   */
+/*            información registrada en Fictos y teniendo en cuenta eventuales subsidios por      */
+/*            Enfermedad                                                                          */
+/*                                                                                                */
+/*            Nota: Los dias en subsidio se buscan/tienen en cuenta si y solo si está prendida    */
+/*                  la flag correspondiente (pBoolCalcSubsidios)                                  */
+/*                                                                                                */
+/*            SOLO se UTILIZA --  Para Aportacion Industria y Comercio                            */
+/*                                                                                                */
+/*            UTILIZA las siguientes funciones:                                                   */
+/*                                              Declaro_Cursor_RemFictos                          */
+/*                                              Leo_Cursor_RemFictos                              */
+/*                                              Cierro_Cursor_RemFictos                           */
+/*                                              Determino_Cant_BF                                 */
+/*                                                                                                */
+/* Returns  : FALSE                     = Todo OK                                                 */
+/*            > 600                     = Error Funcional                                         */
+/*            TRUE            = Error Grave                                                       */
+/* Receives :                                                                                     */
+/*   type             Name        I/O             Description                                     */
+/* ----------  -----------------  ---  ---------------------------------------------------------- */
+/*  long       pNroIntEmp          I   Numero interno de la Empresa                               */
+/*  long       argNroIntContr      I   Numero interno Contribuyente (por Ssa 34554)               */
+/*  int        pTipoAportacion     I   Aportacion de la Empresa                                   */
+/*  int        pTipoContribuyente  I   Tipo de Contribuyebte de la EMPRESA                        */
+/*  int        pAnioMesCargo       I   Mes de Cargo que se está generando                         */
+/*  long       pPersIdentificador  I   Identificador de la Persona de BDC (persId)                */
+/*  int        pAcumLaboral        I   Acumulación Laboral de la Persona                          */
+/*  int        pVincFuncional      I   Vinculo Funcional de la persona                            */
+/*  char  *    pFechaIngreso       I   Fecha de Ingreso de la Actividad ( fto. B.D. DD-mmm-YYYY ) */
+/*  char  *    pFechaEgreso        I   Fecha de Egreso de la Actividad  ( fto. B.D. DD-mmm-YYYY ) */
+/*  short      pBoolEgreso         I   Indicador logico para Fecha Egreso                         */
+/*                                     TRUE - La persona tiene Egreso en el Mes de cargo que se   */
+/*                                            está generando                                      */
+/*                                     FALSE - Si la Fecha de Egreso es Nula Ó no es nula pero no */
+/*                                             se corresponde al mes de cargo generado            */
+/*  short      pBoolCalcSubsidios  I   Flag que indica si deben tomarse en cuenta o no Subsidios  */
+/*                                     TRUE  --> se buscaran Días en Subsidios                    */
+/*                                     FALSE --> NO se buscan, ni se tienen en cuenta Dias en Subs*/
+/*  double *   outRemImponible     O   Remuneracion Imponible calculada para la Persona/Mes Cargo */
+/*================================================================================================*/
+/* Historial de Modificaciones:                                                                   */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*  25501  15/09/2009  Sergio Capretti    Version Inicial                                         */
+/*  27804  09/02/2012  Sergio Capretti    Solo comentarios - no modifica código vivo              */
+/*  27878  05/06/2012  Robert Bozzo       Se agrega en la busqueda de dias en Subsidio los nuevos */
+/*                                        colectivos Mides (TC 57 o 58)                           */
+/*  29231  21/03/2014  Robert Bozzo       Cambios para nuevos subsidios de IC                     */
+/*  29417  21/04/2014  Robert Bozzo       Se agregan controles para VF y AM por nuevos subsidios  */
+/*  33311  03/01/2020  B.B.               Impacto por Empresas SAS (VFs 120, 121, 122, 124)       */
+/*  34459  20/12/2021  B.B.               Solo comentarios - La lógica no se ve afectada          */
+/*  34554  02/03/2022  B.B.              Cambiar acceso a T_Sueldo_Ficto_Atyr por Rce_Sueldo_Ficto*/
+/*  35196  22/08/2023  B.B.               Habilitar busqueda de Subsidios para VFs de Reforma Jub.*/
+/*================================================================================================*/
+int Obtener_Rem_Patron_Fictos( long     pNroIntEmp,                      /* EMPRESA               */
+                               long     argNroIntContr,                  /* SSA 34554            */
+                               int      pTipoAportacion,                 /* APORTACION            */
+                               int      pTipoContribuyente,              /* TIPO CONTRIBUYENTE    */
+                               int      pAnioMesCargo,                   /* MES CARGO             */
+                               long     pPersIdentificador,              /* IDENTIFICADOR PERSONA */
+                               int      pAcumLaboral,                    /* ACUMULACION LABORAL   */
+                               int      pVincFuncional,                  /* VINCULO FUNCIONAL     */
+                               char   * pFechaIngreso,                   /* FECHA INGRESO         */
+                               char   * pFechaEgreso, short pBoolEgreso, /* FECHA EGRESO          */
+                               short    pBoolCalcSubsidios,              /* FLAG de SUBSIDIOS     */
+                               double * outRemImponible)          /* OUT - REMUNERACION IMPONIBLE */
+{
+
+    /* ------------------------------------------------ */
+    /*           Declaracion de Variables               */
+    /* ------------------------------------------------ */
+  int    error;
+  char   causaError[400];
+  double vRemImponibleTotal, vRemPeriodo;
+  double vValor_BF, vValor_BPC;
+  int    vCant_BF;
+      /* vDiasTrabajados = (IGUAL) vDiasFicto - (MENOS) vDiasSubsidios */
+  int    vDiasTrabajados, vDiasFicto, vDiasSubsidios;
+
+  int    vDiasMes;
+
+  short  i_vFechaFinActiv;
+  char   vAuxFechaFinActiv[LEN_FECHA+1], vAuxFechaFinFictos[LEN_FECHA+1]; /* solo para Distrib. */
+  char   vFechaInicioAMD  [LEN_FECHA+1], vFechaHastaAMD    [LEN_FECHA+1];
+  short  i_vFechaHastaAMD;
+  short  vHayInterseccion;
+  int    vValidaVFTC; /* SSA 29417 - Bandera para controlar VF Validos*/
+
+  char  vFechaIngresoAMD[LEN_FECHA+1]; /* 34084 - fecha de ingreso a la actividad en formato AMD */
+
+  TSueldo_ficto   vInfoFictoPeriodo;
+  TiSueldo_ficto i_vInfoFictoPeriodo;
+
+
+    /* -------------------------------------------- */
+    /* Inicializo variables con valores por defecto */
+    /* -------------------------------------------- */
+  error                 = FALSE;
+  causaError[0]         = '\0';
+  vRemImponibleTotal    = 0.00;  /* éste valor x defecto se utiliza si no existen periodos fictos */
+  vRemPeriodo           = 0.00;
+  vValor_BF             = 0.00; vValor_BPC            = 0.00;
+  vCant_BF              = 0;
+  vDiasTrabajados       = 0;    vDiasFicto            = 0;    vDiasSubsidios        = 0;
+
+  vFechaIngresoAMD[0] = '\0'; /* 34084 - fecha de ingreso a la actividad en formato AMD */
+
+  vDiasMes              = 30;    /* En base a MES LABORAL de 30 dias  */
+  vValidaVFTC           = FALSE;
+      /* En base a la var. pBoolEgreso determino si la persona tuvo o no egreso en el */
+      /* mes de cargo para el cual se calcula la remuneración según fictos            */
+  if ( pBoolEgreso )  {
+      i_vFechaFinActiv = 0;
+      strcpy(vAuxFechaFinActiv, pFechaEgreso);  /* esta variable solo para Distrib */
+  }
+  else  {
+      i_vFechaFinActiv = -1;
+      strcpy(vAuxFechaFinActiv, "null"); /* esta variable solo para Distrib */
+  }
+
+  vAuxFechaFinFictos[0] = '\0';
+  vFechaInicioAMD[0]    = '\0'; vFechaHastaAMD[0]     = '\0';
+  i_vFechaHastaAMD      = -1;
+  vHayInterseccion      = FALSE;
+
+  vInfoFictoPeriodo.fecha_vigencia[0]  = '\0';   /* Inicializo estructura de info Fictos */
+  vInfoFictoPeriodo.fecha_hasta[0]     = '\0';
+  vInfoFictoPeriodo.cat_sdo_ficto      = 0;
+  vInfoFictoPeriodo.bases_fictas       = 0;
+  vInfoFictoPeriodo.tipo_opcion[0]     = '\0';
+
+  i_vInfoFictoPeriodo.fecha_vigencia = -1;   /* Inicializo estructura de Nulos de info Fictos */
+  i_vInfoFictoPeriodo.fecha_hasta    = -1;
+  i_vInfoFictoPeriodo.cat_sdo_ficto  = -1;
+  i_vInfoFictoPeriodo.bases_fictas   = -1;
+  i_vInfoFictoPeriodo.tipo_opcion    = -1;
+
+  *outRemImponible = 0.00;  /* valor x defecto por si tengo algún problema */
+
+  /* ------------------------------------------- */
+  /* 34084 - Convierto Fechas a Formato AAAAMMDD */
+  /* ------------------------------------------- */
+  ConvertirFecha( pFechaIngreso, vFechaIngresoAMD);
+
+    /* -------------------------------------------------------- */
+    /* Obtengo el valor de la BFC -- Base Ficta de Contribución */
+    /* -------------------------------------------------------- */
+  error = Obtener_Var_Pago( 'O' , pAnioMesCargo, (int)T_VAR_PAGOS_BFC, &vValor_BF );
+  if ( error )
+      return error;
+    /* -------------------------------------------------------- */
+
+
+  #ifdef _DEPURACION_
+    printf("\n-----------------------------------------------------------------\n");
+    printf("Obtener_Rem_Patron_Fictos\n");
+    #ifdef _DEPURACION_FINA_
+        printf("      Valor BASE FICTA  [%.2f]\n",  vValor_BF);
+    #endif
+  #endif
+
+
+    /* ------------------------------------------ */
+    /*  Declaro CURSOR sobre RCE_SUELDO_FICTO     */
+    /* ------------------------------------------ */
+  error = Declaro_Cursor_RemFictos( pNroIntEmp,                      /* Número Interno de EMPRESA */
+                                    argNroIntContr,                    // SSA 34554
+                                    pAnioMesCargo,                   /* MES de CARGO              */
+                                    pPersIdentificador,              /* Pers Identificador ( Ssa 34554  */
+                                    pFechaIngreso,                   /* Fecha en fto. DD-mmm-YYYY */
+                                    pFechaEgreso, pBoolEgreso);      /* Fecha en fto. DD-mmm-YYYY */
+  if ( error ) return TRUE;
+    /* ------------------------------------------ */
+
+  /*  ------------------------------------------------------------------------------------------  */
+  /*    IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE   */
+  /*    IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE   */
+  /*    IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE   */
+  /*         OJO al MODIFICAR  Declaro_Cursor_RemFictos                                           */
+  /*            La presente funcionalidad está asumiendo que los periodos de fictos obtenidos     */
+  /*            tienen INTERSECCION NO NULA tanto con el MES de CARGO como con la ACTIVIDAD       */
+  /*  ------------------------------------------------------------------------------------------  */
+
+
+    /* -------------------------------------------------------------------------- */
+    /*  Recorro y Proceso c/u de los PERIODOS recuperados de RCE_SUELDO_FICTO     */
+    /* -------------------------------------------------------------------------- */
+  for(;;)
+  {
+
+      /* --------------------------------------------------- */
+      /* LEO la INFORMACION del PERIODO de FICTOS recuperado */
+      /* --------------------------------------------------- */
+          /* Dentro de la funcion Leo_Cursor_RemFictos cada vez que es invocada se  */
+          /* re-inicializan los valores de vInfoFictoPeriodo y i_vInfoFictoPeriodo  */
+    error = Leo_Cursor_RemFictos( &   vInfoFictoPeriodo,
+                                  & i_vInfoFictoPeriodo );
+      /* Capturo Error ó NOT_FOUND */
+    if ( error == TRUE )    /* Error GRAVE */
+        return ( Cierro_Cursor_RemFictos(TRUE) );
+    else
+        if ( error == NOT_FOUND )   /* No hay mas periodos que recuperar */
+            break;
+      /* --------------------------------------------------- */
+
+
+      /* ---------------------------------------- */
+      /*  VALIDO el PERIODO de FICTOS recuperado  */
+      /* ---------------------------------------- */
+      /*  Verifico que se nos informe cual es la opción de Fictos del mismo */
+    if ( i_vInfoFictoPeriodo.tipo_opcion == -1 )
+    {   /* Si es Nulo => es Error */
+        return ( Cierro_Cursor_RemFictos(ERR_TIPO_OP_NULO) );
+    }
+
+       /* ---  SSA 33311 - Los VFs de SAS, solo pueden tener Opcion S en Fictos  ---  */
+       /*      ( El control es directo por Vinculo Funcional )                        */
+       /* ---  SSA 33922 - Ademas de S se permite la opcion C ---                     */
+    if ( pVincFuncional == 120 || pVincFuncional == 121 || pVincFuncional == 122 || pVincFuncional == 124 )
+       if ( (strcmp( vInfoFictoPeriodo.tipo_opcion, REM_FICTO_CATSDO_SAS_BF ) != 0 ) && 
+            (strcmp( vInfoFictoPeriodo.tipo_opcion, REM_FICTO_CATSDO_CATEGORIA ) != 0 ) )
+          return ( Cierro_Cursor_RemFictos(ERR_TIPO_OP_MAL_SAS) );
+   
+
+      /* Verifico que la Fecha de Inicio del periodo de fictos no sea nula */
+    if ( i_vInfoFictoPeriodo.fecha_vigencia == -1 )
+    { /* NO DEBIERA PASAR, pero por las dudas .... */
+      sprintf(causaError, "ERROR, Fecha Inicio de Periodo Ficto recuperado es NULA\n\
+         --> IntEmp [%ld] PersId [%ld] AnioMes [%d]", pNroIntEmp, pPersIdentificador, pAnioMesCargo);
+      ErrorLog (RUR_REM_PATRON_FICTOS, "Obtener_Rem_Patron_Fictos", UNDEFINED_ERR, causaError);
+      return ( Cierro_Cursor_RemFictos(TRUE) );
+    }
+      /* ---------------------------------------- */
+
+
+    /* ---------------------------------------------------------------------------------- */
+    #ifdef _DEPURACION_FINA_
+      printf("\n      -------- Periodo Ficto --------------\n");
+      printf("      Fecha_vigencia          [%s]\n",          vInfoFictoPeriodo.fecha_vigencia);
+
+      if ( i_vInfoFictoPeriodo.fecha_hasta != -1 )
+            printf("      Fecha_hasta             [%s]\n",    vInfoFictoPeriodo.fecha_hasta);
+      else  printf("      Fecha_hasta             [NULL]\n");
+
+      if ( i_vInfoFictoPeriodo.cat_sdo_ficto != -1 )
+            printf("      Categoria Sueldo Ficto  [%d]\n",    vInfoFictoPeriodo.cat_sdo_ficto);
+      else  printf("      Categoria Sueldo Ficto  [NULL]\n");
+
+      if ( i_vInfoFictoPeriodo.bases_fictas != -1 )
+            printf("      Cant. de Bases Fictas   [%d]\n",    vInfoFictoPeriodo.bases_fictas);
+      else  printf("      Cant. de Bases Fictas   [NULL]\n");
+
+      printf("      Tipo Opcion Fictos      [%s]\n",          vInfoFictoPeriodo.tipo_opcion);
+      printf("      -------------------------------------\n");
+    #endif
+    /* ---------------------------------------------------------------------------------- */
+
+    /* Variable Auxiliar SOLO para Logueos */
+    if ( i_vInfoFictoPeriodo.fecha_hasta  == -1 )
+        strcpy(vAuxFechaFinFictos, "null");
+    else
+        strcpy(vAuxFechaFinFictos, vInfoFictoPeriodo.fecha_hasta);
+
+
+
+                  /* --------------------------------------------- */
+                  /*                                               */
+                  /*   PROCESO el PERIODO recuperado desde FICTOS  */
+                  /*                                               */
+                  /* --------------------------------------------- */
+
+    /* ------------------------------------------------------------------------------------------ */
+    /* PRIMER PARTE                                                                               */
+    /* ------------                                                                               */
+    /*                                                                                            */
+    /* Calculo los DIAS TRABAJADOS s/FICTOS con eventual descuento por dias en subsidios          */
+    /*                                                                                            */
+    /*  Se DEBE aplicar FORMULA                                                                   */
+    /*      ------------> DIAS_TRABAJADOS = DIAS_TRABAJADOS s/Fictos  (MENOS)  DIAS_SUSBSIDIO     */
+    /*                                                                                            */
+    /*                                                                                            */
+    /* ------------------------------------------------------------------------------------------ */
+
+
+      /* ----------------------------------------------------------------------------- */
+      /* INTERSECCION del PERIODO de FICTOS recuperado con la ACTIVIDAD de la persona  */
+      /* ----------------------------------------------------------------------------- */
+    error = interceptoPeriodosDeTiempo(
+                             TRUE,               /* Las Fechas están en fto. base ( DD-mmm-YYYY ) */
+                             pFechaIngreso,         /* Desde ACTIVIDAD           */
+                             pFechaEgreso,          /* Hasta ACTIVIDAD           */
+                             i_vFechaFinActiv,      /* Ind. Nulo Hasta ACTIVIDAD */
+                             vInfoFictoPeriodo.fecha_vigencia, /* Desde PERIODO FICTO           */
+                             vInfoFictoPeriodo.fecha_hasta,    /* Hasta PERIODO FICTO           */
+                             i_vInfoFictoPeriodo.fecha_hasta,  /* Ind. Nulo Hasta PERIODO FICTO */
+                             vFechaInicioAMD,       /* OUT - Desde INTERSECCION           */
+                             vFechaHastaAMD,        /* OUT - Hasta INTERSECCION           */
+                           & i_vFechaHastaAMD,      /* OUT - Ind. Nulo Hasta INTERSECCION */
+                           & vHayInterseccion );    /* OUT - FLAG HAY INTERSECCION        */
+      /* Capturo errores */
+    if ( ( error ) || ( vHayInterseccion  == FALSE ) )
+    { /* ERROR Grave */
+      if ( error )
+      {
+        sprintf(causaError, "ERROR, al realizar intersección de la Actividad con el Periodo de Fictos recuperado\n\
+         --> IntEmp [%ld] PersId [%ld] AnioMes [%d]\n\
+         --> IniAct [%s] FinAct [%s] IniFictos [%s] Fin Fictos [%s]",
+            pNroIntEmp, pPersIdentificador, pAnioMesCargo,
+            pFechaIngreso, vAuxFechaFinActiv, vInfoFictoPeriodo.fecha_vigencia, vAuxFechaFinFictos);
+      }
+      else /* vHayInterseccion = FALSE --> Por CONTEXTO está intersección no puede ser nula */
+      {                             /* SOLO puede darse si la consulta trajo cualquier cosa */
+        sprintf(causaError, "ERROR, Intersección Nula entre Periodo de Fictos recuperado y la Actividad\n\
+         --> IntEmp [%ld] PersId [%ld] AnioMes [%d]\n\
+         --> IniAct [%s] FinAct [%s] IniFictos [%s] Fin Fictos [%s]",
+            pNroIntEmp, pPersIdentificador, pAnioMesCargo,
+            pFechaIngreso, vAuxFechaFinActiv, vInfoFictoPeriodo.fecha_vigencia, vAuxFechaFinFictos);
+      }
+      ErrorLog (RUR_REM_PATRON_FICTOS, "Obtener_Rem_Patron_Fictos", UNDEFINED_ERR, causaError);
+      return ( Cierro_Cursor_RemFictos(TRUE) );
+    }
+
+
+    #ifdef _DEPURACION_FINA_
+      printf("          --- Intersec. Actividad vs. Fictos --\n");
+      printf("          Fecha_Desde_Intersección  [%s]\n", vFechaInicioAMD);
+      if ( i_vFechaHastaAMD != -1 )
+            printf("          Fecha_Hasta_Intersección  [%s]\n", vFechaHastaAMD);
+      else  printf("          Fecha_Hasta_Intersección  [NULL]\n");
+      printf("          -------------------------------------\n");
+    #endif
+
+
+      /* --------------------------------------------------------------- */
+      /* Calculo DIAS de ACTIVIDAD de la Persona en el periodo de Fictos */
+      /* --------------------------------------------------------------- */
+    Obtener_Dias_Periodo(  FALSE, /*las fechas están en fto. YYYMMDD */
+                           vFechaInicioAMD,
+                           vFechaHastaAMD, i_vFechaHastaAMD,
+                           pAnioMesCargo,
+                         & vDiasFicto);
+
+    /* El valor inicial a devolver son los días trabajados s/fictos  */
+    /* (despues vemos si hay que contemplar dias en subsidios)       */
+    vDiasTrabajados = vDiasFicto;
+
+    /* ------------------------------------------------------------------ */
+    /*    Obtengo Dias en Subsidio                                        */
+    /*            SI Y SOLO SI                                            */
+    /*                 Esta PRENDIDA la FLAG de Buscar Dias en Subsisdio  */
+    /*                 Dias Trabajados s/Actividad > 0  Y                 */  
+    /*        Por SSA 29417: -->                                          */
+    /*          * Si el mes es < 11/2013-->                               */
+    /*              VF = {1,10}, y VF2 con TC 58 de MIDES                 */
+    /*                                                                    */
+    /*          * Si el mes >= 11/2013 -->                                */
+    /*              VF = {1, 2, 10, 50, 120, 121, 122, 124, 161, 168, 162 */
+    /*                     169}                                           */
+    /*      ( Por SSA 33311 se agregan los VFs de SAS en esta rama)       */
+    /*      ( Por SSA 35196 se agregan los VFs 161 y 168 )                */
+    /*      ( Por SSA 35328 se agregan los VFs 162 y 169 )                */
+    /*                                                                    */
+    /* ------------------------------------------------------------------ */
+    vValidaVFTC  = FALSE; /* Reinicializo variable */
+    /****************************************************/
+    /* AQUI LAS REGLAS PARA VERIFICAR DÍAS EN SUBSIDIOS */
+    /****************************************************/
+    if ( (pBoolCalcSubsidios == TRUE) && (vDiasFicto > 0) && (pAnioMesCargo >= 201311) &&
+          ( (pVincFuncional == 1)  || (pVincFuncional == 2) || 
+            (pVincFuncional == 10) || (pVincFuncional == 50) ||
+            (pVincFuncional == 120) || (pVincFuncional == 121) ||
+            (pVincFuncional == 122) || (pVincFuncional == 124) ||
+            (pVincFuncional == 161) || (pVincFuncional == 168) ||
+            (pVincFuncional == 162) || (pVincFuncional == 169)
+          )
+       )
+    {
+         /* SSA 29417 - El VF es {1,2,10,50} para AM >= 112013 */
+         /* SSA 33311 - El VF es alguno de {120, 121, 122, 124}   */
+         /* SSA 35196, 35328 - El VF es alguno de {161, 168, 162, 169}      */ 
+       vValidaVFTC = TRUE;
+    }
+    if ( (pBoolCalcSubsidios == TRUE) && (vDiasFicto > 0) && (pAnioMesCargo < 201311) &&
+          ( (pVincFuncional == 1)  || (pVincFuncional == 10) || 
+            (pVincFuncional == 2   && pTipoContribuyente == 58)) ) {
+      /* SSA 29417 - El VF es {1,10} o Monotributo MIDES para AM < 112013 */
+      vValidaVFTC = TRUE;
+    }
+  
+    /* Si algunos de los VF-TC que tengo son validos para verificar beneficios */
+    /* paso a procesarlos */
+    if ( vValidaVFTC == TRUE ) {
+
+      if ( pAnioMesCargo < 201311 ) {
+        /* ----------------------------------------------------- */
+        /*  Obtengo los DIAS en SUBSIDIO -- SOLO por ENFERMEDAD  */
+        /*  33827 se sustituye obtenerDiasSubsidiosPeriodo por   */
+        /*  Obtener_Dias_Subsidio_IC.                            */
+        /*  34084 - se agrega la fecha de ingreso a la actividad */
+        /* ----------------------------------------------------- */
+        error = Obtener_Dias_Subsidio_IC(     vFechaInicioAMD,
+                                              vFechaHastaAMD, i_vFechaHastaAMD,
+                                              pNroIntEmp,
+                                              pTipoAportacion,
+                                              pAnioMesCargo,
+                                              pPersIdentificador,
+                                              pAcumLaboral,
+                                              vFechaIngresoAMD,           /* FECHA INGRESO         */
+                                              FALSE, /* -- no -- considero DiasSubs por DESEMPLEO  */
+                                              TRUE,  /* -- SI -- considero DiasSubs por ENFERMEDAD */
+                                              FALSE, /* -- no -- considero DiasSubs por MATERNIDAD */
+                                              & vDiasSubsidios);
+      }
+      else {
+                /* SSA 29231 - Control para IC todos los subsidios */
+
+        /* --------------------------------------- */
+        /*  Obtengo los DIAS en SUBSIDIO -- TODOS  */
+        /*  33827 se sustituye obtenerDiasSubsidiosPeriodo por   */
+        /*  Obtener_Dias_Subsidio_IC.                            */
+        /*  34084 - se agrega la fecha de ingreso a la actividad */
+        /* --------------------------------------- */
+        error = Obtener_Dias_Subsidio_IC(     vFechaInicioAMD,
+                                              vFechaHastaAMD, i_vFechaHastaAMD,
+                                              pNroIntEmp,
+                                              pTipoAportacion,
+                                              pAnioMesCargo,
+                                              pPersIdentificador,
+                                              pAcumLaboral,
+                                              vFechaIngresoAMD, /* FECHA INGRESO */
+                                              TRUE, /* SI por DESEMPLEO  */
+                                              TRUE, /* SI por ENFERMEDAD */
+                                              TRUE, /* SI por MATERNIDAD */
+                                              & vDiasSubsidios);
+      }
+      /* FIN SSA 29231 */
+      
+      if ( error )
+          return ( Cierro_Cursor_RemFictos(ERR_P_DIAS_SUBSIDIO) );
+
+        /* Si HAY Dias en Subsidio --> los resto de los dias trabajados s/fictos  */
+      if ( vDiasSubsidios > 0 )
+      {
+        /* ---------------------------------------------------- */
+        /*   RESTO a los Dias S/Fictos los Dias en Subsidios    */
+        /* ---------------------------------------------------- */
+        vDiasTrabajados  =  vDiasFicto  -  vDiasSubsidios;
+
+        /* SSA 29585 */
+        if (vDiasTrabajados < 0) 
+          vDiasTrabajados  = 0;
+      }
+
+    }
+
+    #ifdef _DEPURACION_FINA_
+      printf("          -------- Dias Trabajados ------------\n");
+      printf("          Días Periodo Fictos     [%d]\n", vDiasFicto);
+      printf("          Días Subsidios          [%d]\n", vDiasSubsidios);
+      printf("          Días Trabajados (TOTAL) [%d]\n", vDiasTrabajados);
+      printf("          -------------------------------------\n");
+    #endif
+
+
+
+
+    /* ------------------------------------------------------------------------------------------ */
+    /* SEGUNDA PARTE                                                                              */
+    /* -------------                                                                              */
+    /*                                                                                            */
+    /* Calculo la REMUNERACION IMPONIBLE  (en base a la cantidad de días trabajados en parte 1    */
+    /*                                                                                            */
+    /*                                                                                            */
+    /* ------------------------------------------------------------------------------------------ */
+
+
+      /* ---------------------------------------------------------------------------------------- */
+      /*                 EXCEPCIÓN para MONOTRIBUTO con MES CARGO < 07/2007                       */
+      /*                                                                                          */
+      /*  Si la Opción de Fictos es MONOTRIBUTO y el MES de CARGO que se está procesando es MENOR */
+      /*  a la entrada en vigencia de la REFORMA TRIBUTARIA                                       */
+      /*     --> REM_IMP  =   1 * VALOR_BPC *  DÍAS_TR  / 30                                      */
+      /*                 VALOR_BPC – Valor para el Mes de Cargo de la BPC –                       */
+      /*                             BASES PARA PRESTACIONES CONTRIBUTIVAS (tipo_variable = 1)    */
+      /*                 DIAS_TR  - Dias Trabajados calculados en la PARTE 1                      */
+      /*                                                                                          */
+      /* ---------------------------------------------------------------------------------------- */
+    if (  ( pAnioMesCargo < 200707 ) &&
+          ( strcmp( vInfoFictoPeriodo.tipo_opcion, REM_FICTO_CATSDO_MONOTRIBUTO ) == 0 ) )
+    {
+            /* ------------------------------------------------------------- */
+            /* Obtengo el valor de la BPC -- Base Prestaciones Contributivas */
+            /* ------------------------------------------------------------- */
+        error = Obtener_Var_Pago( 'O' , pAnioMesCargo, (int)T_VAR_PAGOS_BPC, &vValor_BPC );
+        if ( error )
+            return ( Cierro_Cursor_RemFictos(error) );
+
+            /* ---------------------------------------------------------------------------- */
+            /* APLICO FORMULA para el Calculo de la COUTA PARTE de la REMUNERACION          */
+            /* Lo que aporta a la remuneracion el periodo de fictos que estamos procesando  */
+            /* ---------------------------------------------------------------------------- */
+        vRemPeriodo = (double) vValor_BPC * vDiasTrabajados / vDiasMes;
+
+        #ifdef _DEPURACION_
+            printf("          RemPeriodo [%.2f] = 1 * BPC [%.2f] * DiasTrab [%d] / DiasMes [%d]\n",
+                        vRemPeriodo, vValor_BPC, vDiasTrabajados, vDiasMes);
+        #endif
+    }
+
+      /* ---------------------------------------------------------------------------------------- */
+      /*  TODOS los CASOS que no están en la EXCEPCIÓN para MONOTRIBUTO con MES CARGO < 07/2007   */
+      /*  Casos:                                                                                  */
+      /*         Opcion BASES FICTAS      (siempre entran por aca)                                */
+      /*         Opción CATEGORIA         (siempre entran por aca)                                */
+      /*         Opción MONOTRIBUTO       (si y solo si el Mes Cargo >= 07/2007 )                 */
+      /*         Opción MONOTRIBUTO MIDES (siempre entran por aca)                                */
+      /*         Opción SAS BASES FICTAS  (siempre entran por aca)                                */
+      /*         Opción MONOTRIBUTO Privados de libertad  (entran por esta rama)                  */
+      /*                                                                                          */
+      /* ---------------------------------------------------------------------------------------- */
+      /*  ES LA SITUACION que "casi" SIEMPRE se EJECUTARA                                         */
+      /* ---------------------------------------------------------------------------------------- */
+      /*                                                                                          */
+      /*     --> REM_IMP  =  CANT_BFC  * VALOR_BFC *  DÍAS_TR  / 30                               */
+      /*                  CANT_BFC  - Cantidad de BFC que deben aplicarse, dicho valor se calcula */
+      /*                              en funcion de la opcion de fictos                           */
+      /*                  VALOR_BFC – Valor para el Mes de Cargo de la BFC –                      */
+      /*                              BASES FICTAS de CONTRIBUCION (tipo_variable = 6)            */
+      /*                  DIAS_TR   - Dias Trabajados calculados en la PARTE 1                    */
+      /*                                                                                          */
+      /* ---------------------------------------------------------------------------------------- */
+    else
+    {
+            /* ------------------------------------------------------ */
+            /* Determino la CANTIDAD de BASES FICTAS que debo aplicar */
+            /* ------------------------------------------------------ */
+        error = Determino_Cant_Bf(   pTipoContribuyente,
+                                     vInfoFictoPeriodo, i_vInfoFictoPeriodo,
+                                   & vCant_BF);
+        if ( error )
+            return ( Cierro_Cursor_RemFictos(error) );
+
+            /* ---------------------------------------------------------------------------- */
+            /* APLICO FORMULA para el Calculo de la COUTA PARTE de la REMUNERACION          */
+            /* Lo que aporta a la remuneracion el periodo de fictos que estamos procesando  */
+            /* ---------------------------------------------------------------------------- */
+        vRemPeriodo = (double) vValor_BF * vCant_BF * vDiasTrabajados / vDiasMes;
+
+        #ifdef _DEPURACION_FINA_
+          printf("          RemPeriodo [%.2f] = CANT_BFC [%d] * BFC [%.2f] * DiasTrab [%d] / DiasMes [%d]\n",
+                        vRemPeriodo, vCant_BF, vValor_BF, vDiasTrabajados, vDiasMes);
+        #endif
+    }
+
+
+      /* --------------------------------------------------------------------- */
+      /* TOTALIZAR las sub-remuneraciones obtenidas por cada periodo de fictos */
+      /* --------------------------------------------------------------------- */
+    vRemImponibleTotal = vRemImponibleTotal + vRemPeriodo;
+
+      /* --------------------------- */
+      /* RE-Inicializo las variables */
+      /* --------------------------- */
+    vHayInterseccion = FALSE;
+    vRemPeriodo     = 0.00;
+    vDiasTrabajados = 0;  vDiasFicto = 0; vDiasSubsidios = 0;
+    vFechaInicioAMD[0] = '\0';  vFechaHastaAMD[0] = '\0';  i_vFechaHastaAMD = -1;
+
+  }  /*  for -- Periodos de Fictos */
+
+
+    /* ------------------------------------------------------------- */
+    /* CARGO VALOR Final de la REMUNERACION Imponible que se calculó */
+    /* ------------------------------------------------------------- */
+  vRemImponibleTotal = DecFix( vRemImponibleTotal, 2);
+  *outRemImponible   = vRemImponibleTotal;
+
+  #ifdef _DEPURACION_
+    printf("\nRemuneracion Total según Fictos = [%.2f]\n", vRemImponibleTotal);
+    printf("-----------------------------------------------------------------\n");
+  #endif
+
+  return (Cierro_Cursor_RemFictos(FALSE));
+}
+
+
+
+
+/*================================================================================================*/
+/* Function : Declaro_Cursor_RemImp                                                               */
+/* Purpose  : Encapsular la declaración y la apertura del cursor para el cálculo de la            */
+/*            remuneración según fictos de la persona                                             */
+/*                                                                                                */
+/*            SOLO se UTILIZA --  Para Aportacion Industria y Comercio                            */
+/*                                                                                                */
+/*                                                                                                */
+/*    IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE     */
+/*    IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE     */
+/*    IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE IMPORTANTE     */
+/*         OJO al MODIFICAR                                                                       */
+/*            Sé está asumiendo por quien consume ésta funcionalidad que los periodos de fictos   */
+/*            obtenidos tienen INTERSECCION NO NULA con el MES de CARGO.                          */
+/*                                                                                                */
+/* Returns  : FALSE  = Todo OK                                                                    */
+/*            TRUE   = Error en BD                                                                */
+/* Receives :                                                                                     */
+/*   type             Name        I/O             Description                                     */
+/* ----------  -----------------  ---  ---------------------------------------------------------- */
+/*  long       pNroIntEmp          I   Numero interno de la EMPRESA                               */
+/*             argNroIntContr      I   Numero interno de Contribuyente                            */
+/*  int        pAnioMes            I   MES de CARGO que se está generando                         */
+/*  long       pPersId             I   Pers Identificador                                         */
+/*  char  *    pFechaIngreso       I   Fecha de Ingreso de la Actividad ( fto. B.D. DD-mmm-YYYY ) */
+/*  char  *    pFechaEgreso        I   Fecha de Egreso de la Actividad  ( fto. B.D. DD-mmm-YYYY ) */
+/*  short      pBoolEgreso         I   Indicador logico para Fecha Egreso                         */
+/*                                     TRUE - La persona tiene Egreso en el Mes de cargo que se   */
+/*                                            está generando                                      */
+/*                                     FALSE - Si la Fecha de Egreso es Nula Ó no es nula pero no */
+/*                                             se corresponde al mes de cargo generado            */
+/*================================================================================================*/
+/* Historial de Modificaciones:                                                                   */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*  25501  15/09/2009  Sergio Capretti    Version Inicial en este fuente, antes estaba en         */
+/*                                        obtener_datos_nomaut.pc                                 */
+/*  27804  09/02/2012  Sergio Capretti    Se agrega al cursor la obtención de periodos de fictos  */
+/*                                        cuya Opcion Fictos sea 'D'                              */
+/*  33311  30/12/2019  B.B.               Contemplar Opcion 'S' - Ficto de Empresas SAS           */  
+/*  34459  20/12/2021  B.B.               Contemplar Opcion 'P' - Monotributo privados de libertad*/
+/*  34554  02/03/2022  B.B.               Se deja de acceder a T_Suelfo_Ficto_Atyr para pasar a   */
+/*                                         leer desde Rce_Sueldo_Ficto.                           */
+/*================================================================================================*/
+int Declaro_Cursor_RemFictos( long   pNroIntEmp,
+                              long   argNroIntContr,
+                              int    pAnioMes,
+                              long   pPersId,
+                              char * pFechaIngreso,
+                              char * pFechaEgreso, short pBoolEgreso )
+
+{
+    /* ------------------------------------------------ */
+    /*           Declaracion de Variables               */
+    /* ------------------------------------------------ */
+  char  causaError[200];
+  short vBoolEgreso;
+
+    /* -------------------------------------------- */
+    /* Inicializo variables con valores por defecto */
+    /* -------------------------------------------- */
+  causaError[0] = '\0';
+  if ( pBoolEgreso )
+      vBoolEgreso = 1;
+  else
+      vBoolEgreso = 0;
+
+
+    /* ---------------------------------------------------------------------- */
+    /* DECLARO Cursor sobre RCE_SUELDO_FICTO.                                 */
+    /* SSA 34554...:                                                          */
+    /*   -  deja de acceder a T_SUELDO_FICTO_ATYR ->-> RCE_SUELDO_FICTO       */
+    /*   -  Utilizamos el DECODE para emular los campos "cat_sdo_ficto" y     */
+    /*      "bases_fictas", de modo de no afectar la lógica externa que       */
+    /*       procesa la información de Fictos.                                */ 
+    /* NOTA:                                                                  */
+    /*      atentti si empezamos a procesar opciones de 2 letras, porque la   */
+    /*      estructura sólo prevé un caracter en ese miembro.                 */
+    /* ---------------------------------------------------------------------- */
+  EXEC SQL DECLARE c_sueldo_ficto CURSOR FOR
+      SELECT
+          FECHA_DESDE,
+          FECHA_HASTA,
+              // Emula campo  cat_sdo_ficto  de T_Sueldo_Ficto_Atyr
+          DECODE( TIPO_DECLARACION, 'C', VALOR, NULL  )   CAT_SDO_FICTO,
+              // Emula campo  Bases_Fictas  de T_Sueldo_Ficto_Atyr
+          DECODE( TIPO_DECLARACION, 'C', NULL,  VALOR )   BASES_FICTAS,
+          TIPO_DECLARACION                                TIPO_OPCION
+      FROM  RCE_SUELDO_FICTO
+      WHERE 
+            NRO_INT_CONTR       = :argNroIntContr
+        AND NRO_INT_EMP         = :pNroIntEmp
+        AND PERS_IDENTIFICADOR  = :pPersId
+        AND FECHA_DESDE <= DECODE( :vBoolEgreso, 1, TO_DATE(:pFechaEgreso),
+                                                    LAST_DAY(TO_DATE(TO_CHAR(:pAnioMes),'YYYYMM')) )
+        AND FECHA_DESDE <= LAST_DAY(TO_DATE(TO_CHAR(:pAnioMes),'YYYYMM'))
+        AND (
+                FECHA_HASTA IS NULL
+             OR
+               (     FECHA_HASTA >= TO_DATE(:pFechaIngreso)
+                 AND FECHA_HASTA >= TO_DATE(TO_CHAR(:pAnioMes),'YYYYMM') )
+            )
+        AND (
+                   ( TIPO_DECLARACION = 'C' AND VALOR NOT IN (0, 99) )
+                OR ( TIPO_DECLARACION = 'B' )
+                OR ( TIPO_DECLARACION = 'M' )
+                OR ( TIPO_DECLARACION = 'D' )
+                OR ( TIPO_DECLARACION = 'S' )
+                OR ( TIPO_DECLARACION = 'P' )
+            );
+
+    /* ------------------------------------- */
+    /* ABRO Cursor sobre RCE_SUELDO_FICTO    */
+    /* ------------------------------------- */
+  EXEC SQL OPEN c_sueldo_ficto;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    sprintf(causaError,"ERROR SQL [%d], al Abrir Cursor sobre RCE_SUELDO_FICTO.\n\
+         --> IntEmp [%ld]  AnioMes [%d]  PersId [%ld]",
+                  SQLGetError(), pNroIntEmp, pAnioMes, pPersId);
+    ErrorLog (RUR_REM_PATRON_FICTOS, "Declaro_Cursor_RemFictos", OPEN_ERR, causaError);
+    return TRUE;
+  }
+
+  return FALSE;
+}/* FIN - Declaro_Cursor_RemImp */
+
+
+
+
+/*================================================================================================*/
+/* Function : Leo_Cursor_RemFictos                                                                */
+/* Purpose  : Encapsular la lectura de los registro de la BD obtenidos mediante el cursor         */
+/*            a t_sueldo_ficto_atyr                                                               */
+/*                                                                                                */
+/*            SOLO se UTILIZA --  Para Aportacion Industria y Comercio                            */
+/*                                                                                                */
+/*            Para uso interno de este fuente.                                                    */
+/*                                                                                                */
+/* Returns  : FALSE     - Todo Ok                                                                 */
+/*            TRUE      - Error al Leer info. de fictos                                           */
+/*            NOT_FOUND - No hay mas registros que leer.                                          */
+/*                                                                                                */
+/* Receives :                                                                                     */
+/*   type                 Name        I/O             Description                                 */
+/* ----------       ----------------- ---  ------------------------------------------------------ */
+/* TSueldo_ficto  *    outInfoFictos   O   Informacion recuperada desde Fictos                    */
+/* TiSueldo_ficto *  i_outInfoFictos   O   Indicadores de Nulos de info. recuperada desde Fictos  */
+/*================================================================================================*/
+/* Historial de Modificaciones:                                                                   */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*  25501  15/09/2009  Sergio Capretti    Version Inicial en este fuente, antes estaba en         */
+/*                                        obtener_datos_nomaut.pc                                 */
+/*================================================================================================*/
+int Leo_Cursor_RemFictos( TSueldo_ficto  * outInfoFictos,
+                          TiSueldo_ficto * i_outInfoFictos)
+{
+  char causaError[200];
+       causaError[0] = '\0';
+
+        /* ---------------------------------------- */
+        /* Inicializo valores de salida por defecto */
+        /* ---------------------------------------- */
+    outInfoFictos->fecha_vigencia[0]  = '\0';
+    outInfoFictos->fecha_hasta[0]     = '\0';
+    outInfoFictos->cat_sdo_ficto      = 0;
+    outInfoFictos->bases_fictas       = 0;
+    outInfoFictos->tipo_opcion[0]     = '\0';
+
+    i_outInfoFictos->fecha_vigencia = -1;
+    i_outInfoFictos->fecha_hasta    = -1;
+    i_outInfoFictos->cat_sdo_ficto  = -1;
+    i_outInfoFictos->bases_fictas   = -1;
+    i_outInfoFictos->tipo_opcion    = -1;
+
+
+        /* --------------------------------- */
+        /* Recupero información desde Fictos */
+        /* --------------------------------- */
+    EXEC SQL
+        FETCH c_sueldo_ficto INTO :outInfoFictos:i_outInfoFictos;
+
+        /* Capturo Errores */
+    if ( SQLGetError() < SQL_OK ) {
+        sprintf(causaError,"ERROR SQL [%d], al Leer Fictos - Fetch RCE_SUELDO_FICTO", SQLGetError());
+        ErrorLog ( RUR_REM_PATRON_FICTOS, "Leo_Cursor_RemFictos", FETCH_ERR, causaError );
+        return TRUE;
+    }
+    if ( SQLGetError() == NOT_FOUND )
+       return NOT_FOUND;
+
+    PoneNull(outInfoFictos->fecha_vigencia,LEN_FECHA);
+    PoneNull(outInfoFictos->fecha_hasta,LEN_FECHA);
+    PoneNull(outInfoFictos->tipo_opcion,1);
+
+    return FALSE;
+}
+
+
+
+
+/*================================================================================================*/
+/* Function : Cierro_Cursor_RemFictos                                                             */
+/* Purpose  : Encapsular el Cierre del Cursor declarado.                                          */
+/*            Devuelve el error a reportar para poder hacer la invocación en una única línea      */
+/*            de código                                                                           */
+/*                                                                                                */
+/*            SOLO se UTILIZA --  Para Aportacion Industria y Comercio                            */
+/*                                                                                                */
+/*            Para uso interno de este fuente.                                                    */
+/*                                                                                                */
+/* Returns  : El error recibido por parámetro.                                                    */
+/* Receives :                                                                                     */
+/*   type             Name        I/O             Description                                     */
+/* ----------  -----------------  ---  ---------------------------------------------------------- */
+/*  int        err                 I   Código de error con el cual se está saliendo               */
+/*================================================================================================*/
+/* Historial de Modificaciones:                                                                   */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*  25501  15/09/2009  Sergio Capretti    Version Inicial en este fuente, antes estaba en         */
+/*                                        obtener_datos_nomaut.pc                                 */
+/*================================================================================================*/
+int Cierro_Cursor_RemFictos(int pError)
+{
+    EXEC SQL CLOSE c_sueldo_ficto;
+
+    return pError;
+}
+
+
+
+
+/*================================================================================================*/
+/* Function : Determino_Cant_Bf                                                                   */
+/* Purpose  : Calcular la Cantidad de Bases Fictas que le corresponden a una persona para un      */
+/*            determinado periodo de fictos.                                                      */
+/*                                                                                                */
+/*            SOLO se UTILIZA --  Para Aportacion IC                                              */
+/*                                                                                                */
+/*                                                                                                */
+/*            En el caso de que la Opción de Fictos se corresponda a MONOTRIBUTO, la presente     */
+/*            función asume que el mes cargo es >= 07/2007 (Reforma Tributaria)                   */
+/*                                                                                                */
+/*                                                                                                */
+/* Returns  : FALSE             = Todo OK                                                         */
+/*      (632) ERR_CAT_SDO_NULO  = Se tiene opcion CATEGORIA y no se tiene definida cual es la     */
+/*                                categoria                                                       */
+/*      (603) ERR_SIN_BASEFICTA =  a partir del SSA 33311, este error puede tener 2 motivos:      */
+/*                                - No existe cantidad BaseFicta para la categoria de sueldo      */
+/*                                - Es opción 'S' y el valor de Bases_Fictos es Nulo              */
+/*            TRUE              = Error Grave                                                     */
+/* Receives :                                                                                     */
+/*   type             Name        I/O             Description                                     */
+/* ----------  -----------------  ---  ---------------------------------------------------------- */
+/*  int        pTipoContribuyente  I   Tipo de Contribuyebte de la EMPRESA                        */
+/* TSueldo_ficto      pInfoFictos  I   Informacion recuperada desde Fictos                        */
+/* TiSueldo_ficto   i_pInfoFictos  I   Indicadores de Nulos de info. recuperada desde Fictos      */
+/*  int    *   outCantBasesFictas  O   Cantidad de Bases Fictas calculadas                        */
+/*================================================================================================*/
+/* Historial de Modificaciones:                                                                   */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*  22850  22/05/2007  Robert Bozzo       Cambio x monotributo                                    */
+/*  25501  15/09/2009  Sergio Capretti    Version Inicial en este fuente, antes estaba en         */
+/*                                        obtener_datos_nomaut.pc                                 */
+/*  27804  09/02/2012  Sergio Capretti    Se incorpora Opción Fictos 'D', para éstas a fuego se   */
+/*                                        devuelve 5 (al igual que para opción 'M')               */
+/*  33311  03/01/2020  B.B.               Contemplar Opcion 'S' y controlar Nulo en Bases_Fictas  */
+/*  34459  20/12/2021  B.B.               Contemplar opcion 'P'                                   */ 
+/*================================================================================================*/
+int Determino_Cant_Bf( int pTipoContribuyente,
+                       TSueldo_ficto pInfoFictos, TiSueldo_ficto i_pInfoFictos,
+                       int *  outCantBasesFictas)
+{
+    /* ------------------------------------------------ */
+    /*           Declaracion de Variables               */
+    /* ------------------------------------------------ */
+  char causaError[200];
+  int  vCantBF;
+
+    /* -------------------------------------------- */
+    /* Inicializo variables con valores por defecto */
+    /* -------------------------------------------- */
+  causaError[0] = '\0';
+  vCantBF       = 0;
+
+  *outCantBasesFictas = 0;  /* valor x defecto, por si tengo algún problema */
+
+
+  /* -------------------------------------------------------------------------------------------- */
+  /*                                                                                              */
+  /*     Determino la CANTIDAD de BASES FICTAS en función de la OPCION de FICTOS de la PERSONA    */
+  /*                                                                                              */
+  /* -------------------------------------------------------------------------------------------- */
+
+    /* ---------------------------------------------------------------------- */
+    /*  OPCION de FICTOS  IN  [ MONOTRIBUTO ( M ) , MONOTRIBUTO MIDES ( D ) , MONOTRIBUTO PPL ( P ) ] */
+    /* ---------------------------------------------------------------------- */
+  if (  ( strcmp(pInfoFictos.tipo_opcion,REM_FICTO_CATSDO_MONOTRIBUTO) == 0 ) ||
+        ( strcmp(pInfoFictos.tipo_opcion,REM_FICTO_CATSDO_MONO_MIDES)  == 0 ) ||
+        ( strcmp(pInfoFictos.tipo_opcion,REM_FICTO_CATSDO_MONO_PPL)    == 0 ) )
+  {
+       /* SSA 22850 - Para empresas de monotributo,          */
+       /* SSA 27804 - Para empresas de monotributo Mides,    */
+       /* SSA 34459 - Para empresas de monotributo PPL,      */
+       /*    --> SIEMPRE la Cantidad de BFC son 5            */
+    *outCantBasesFictas = 5;
+    return FALSE;
+  }
+
+    /* ------------------------------ */
+    /*  OPCION de FICTOS = CATEGORIA  */
+    /* ------------------------------ */
+  if ( strcmp(pInfoFictos.tipo_opcion,REM_FICTO_CATSDO_CATEGORIA) == 0 )
+  {
+    /* Retornar Error cuando el campo cat_sdo_ficto es NULL */
+    if ( i_pInfoFictos.cat_sdo_ficto == -1 )
+        return ERR_CAT_SDO_NULO;
+
+    /*  Corregir (si corresponde) la Categoria de sueldo en funcion del Tipo de Contribuyente */
+    if ( pInfoFictos.cat_sdo_ficto < 2 )
+    {
+        if (  pTipoContribuyente >= SRL_SIN_DEP    &&
+              pTipoContribuyente != SHECHO_SIN_DEP &&
+              pTipoContribuyente != SCIVIL_SIN_DEP    )
+        {
+            pInfoFictos.cat_sdo_ficto = 2;
+        }
+    }
+
+    /*  Hay que buscar las bases fictas */
+    EXEC SQL
+          SELECT BASES_FICTAS
+          INTO   :vCantBF
+          FROM  BASEFICTA_CATSDO
+          WHERE CAT_SDO_FICTO = :pInfoFictos.cat_sdo_ficto ;
+      /* Capturo Errores */
+    if ( SQLGetError() < SQL_OK )
+    {
+      sprintf(causaError,"ERROR SQL [%d], Acceso BASEFICTA_CATSDO CatSdoFic[%d]",
+                      SQLGetError(), pInfoFictos.cat_sdo_ficto);
+      ErrorLog (RUR_REM_PATRON_FICTOS, "Determino_Cant_Bf", SELECT_ERR, causaError);
+      return TRUE;
+    }
+    if ( SQLGetError() == NOT_FOUND )
+        return ERR_SIN_BASEFICTA;
+  }
+
+    /* ---------------------------------------------------------------    */
+    /*  Acá la OPCION de FICTOS puede ser una de dos:                     */
+    /*             Es  BASES FICTAS (B)  ó es Ficto SAS (S)               */
+    /*  En ambos casos => se vuelve relevante el valor de Bases_Fictas    */ 
+    /* ---------------------------------------------------------------    */
+  else
+  {
+    if ( i_pInfoFictos.bases_fictas == -1 ) /* Valor es Nulo */
+    {
+       if ( strcmp(pInfoFictos.tipo_opcion, REM_FICTO_CATSDO_SAS_BF) == 0 ) 
+            /* En el caso de Opción 'S' => Error de generación */
+          return ERR_SIN_BASEFICTA;
+       else
+            /* En el caso de Opción 'B' => la considero = 0 */
+         vCantBF = 0;
+    }
+    else
+        vCantBF = pInfoFictos.bases_fictas;
+  }
+
+
+  /* Si el tipo de Contribuyente es el indicado y Si el valor calculado de la     */
+  /*            base ficta es menor que 11 se asigna dicho valor                  */
+  /* Según el Flujo de esta función esto SOLO se ejecuta para Opcion de Fictos    */
+  /*  Categoria o Bases Fictas; NO se realiza para Monotributo ni SAS             */
+  if ( vCantBF < 11 )
+  {
+    if ( pTipoContribuyente == SUC_SIN_DEP || pTipoContribuyente == VEND_DIARIOS )
+    {
+        vCantBF = 11;
+    }
+  }
+
+  *outCantBasesFictas = vCantBF;
+
+  return FALSE;
+}
+

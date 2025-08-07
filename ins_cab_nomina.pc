@@ -1,0 +1,237 @@
+/**********************************************************************/
+/*------------------- General Information ----------------------------*/
+/*                                                                    */
+/* Source File Name :                                                 */
+/* Project      : BPS                                                 */
+/* Module       : ins_cab_nomina.pc                                   */
+/* Release      : 1.0                                                 */
+/* Author       : Daniel Nieves                                       */
+/* Date         : lunes 9 de octubre de 2000                          */
+/* Purpose      : SSA8273 - Modulo 3                                  */
+/*                                                                    */
+/* ------------------ Technical Information ------------------------- */
+/*                                                                    */
+/* PreCompiler      : Pro*C/C++: Release 2.2.4.0.0                    */
+/* Compiler         :                                                 */
+/*                                                                    */
+/* ------------------------ Contents -------------------------------- */
+/*                                                                    */
+/* ------------------------ History --------------------------------- */
+/*                                                                    */
+/* History of changes   : (SSAs)                                      */
+/*                                                                    */
+/*    Date    Author                  Description                     */
+/*  --------  --------------------    ------------------------------- */
+/*  27/09/00                          SSA8273 - Migración de nominas  */
+/*                    posteriores a 199904 desde distribucion         */
+/*                                                                    */
+/**********************************************************************/
+#include <stdio.h>
+#include <string.h>
+#include "bps_proc.h"
+#include "almacen_temp.h"
+
+/*===============================================================*/
+/* Function : ins_env_cab                                        */
+/* Purpose  : Inserta en Envios_cabezales                        */
+/*                                                               */
+/*                                                               */
+/* Returns  :  TRUE = hay error , FALSE = todo bien              */
+/* Receives :                                                    */
+/*  type        Name     I/O             Description             */
+/*   ---------  -----------  ---   ----------------------------- */
+/*  Tenvios_cabezales e_c     I      Estructura con datos para   */
+/*                                   ENVIOS_CABEZALES            */
+/*  Tienvios_cabezales ie_c   I      Indicadores                 */
+/*===============================================================*/
+
+int ins_env_cab( Tenvios_cabezales   e_c,
+                 Tienvios_cabezales ie_c)
+{
+ int error=FALSE;
+
+  #ifdef _DEPURACION_
+    printf("----------------    ENVIOS_CABEZALES    -------------------------\n");
+    printf("e_c.id_envio..............[%ld]\n", e_c.id_envio);
+    printf("e_c.tit_cod_caja..........[%ld]\n", e_c.tit_cod_caja);
+    printf("e_c.sec_cod_caja..........[%ld]\n", e_c.sec_cod_caja);
+    printf("e_c.nro_obra..............[%s]\n", e_c.nro_obra);
+    printf("e_c.anio_mes_desde........[%ld]\n", e_c.anio_mes_desde);
+    printf("e_c.anio_mes_hasta........[%ld]\n", e_c.anio_mes_hasta);
+    printf("e_c.procedencia...........[%s]\n", e_c.procedencia);
+    printf("e_c.origen................[%s]\n", e_c.origen);
+    printf("e_c.fecha_envio...........[%s]\n",e_c.fecha_envio );
+    printf("e_c.usuario_ult_act.......[%s]\n",e_c.usuario_ult_act );
+    printf("e_c.fecha_ult_act.........[%s]\n",e_c.fecha_ult_act );
+    printf("e_c.tit_nro_int_emp.......[%ld]\n", e_c.tit_nro_int_emp);
+    printf("e_c.tit_nro_int_contr.....[%ld]\n", e_c.tit_nro_int_contr);
+    printf("e_c.sec_nro_int_emp.......[%ld]\n", e_c.sec_nro_int_emp);
+    printf("e_c.sec_nro_int_cont......[%ld]\n", e_c.sec_nro_int_contr);
+    printf("e_c.secuencia.............[%s]\n",e_c.secuencia );
+    printf("e_c.fecha_presentacion....[%s]\n",e_c.fecha_presentacion );
+    printf("e_c.agente_emisor.........[%s]\n",e_c.agente_emisor );
+    printf("e_c.usuario...............[%s]\n",e_c.usuario );
+    printf("e_c.razon_social..........[%s]\n",e_c.razon_social );
+    printf("e_c.direccion.............[%s]\n",e_c.direccion );
+    printf("e_c.telefono..............[%s]\n",e_c.telefono );
+    printf("e_c.fax...................[%s]\n",e_c.fax  );
+    printf("e_c.tipo_contribuyente....[%s]\n",e_c.tipo_contribuyente );
+    printf("e_c.descripcion...........[%s]\n",e_c.descripcion );
+    printf("e_c.operacion.............[%s]\n", e_c.operacion);
+    printf("e_c.estado_obra...........[%s]\n",e_c.estado_obra  );
+    printf("e_c.forma_realizacion.....[%s]\n",e_c.forma_realizacion  );
+    printf("e_c.actividad_principal...[%s]\n", e_c.actividad_principal);
+    printf("e_c.soporte...............[%s]\n", e_c.soporte);
+    printf("e_c.id_grupo..............[%ld]\n", e_c.id_grupo);
+    /*printf("         e_c.version %s\n", e_c.version );*/
+    printf("-----------------------------------------------------------------\n");
+  #endif
+
+
+  EXEC SQL
+    INSERT INTO  ENVIOS_CABEZALES
+    (
+       ID_ENVIO,
+       TIT_COD_CAJA,
+       SEC_COD_CAJA,
+       NRO_OBRA,
+       ANIO_MES_DESDE,
+       ANIO_MES_HASTA,
+       PROCEDENCIA,
+       ORIGEN,
+       FECHA_ENVIO,
+       USUARIO_ULT_ACT,
+       FECHA_ULT_ACT,
+       TIT_NRO_INT_EMP,
+       TIT_NRO_INT_CONTR,
+       SEC_NRO_INT_EMP,
+       SEC_NRO_INT_CONTR,
+       SECUENCIA,
+       FECHA_PRESENTACION,
+       AGENTE_EMISOR,
+       USUARIO,
+       RAZON_SOCIAL,
+       DIRECCION,
+       TELEFONO,
+       FAX,
+       TIPO_CONTRIBUYENTE,
+       DESCRIPCION,
+       OPERACION,
+       ESTADO_OBRA,
+       FORMA_REALIZACION,
+       ACTIVIDAD_PRINCIPAL,
+       SOPORTE,
+       ID_GRUPO
+    )
+    VALUES
+    (
+      :e_c.id_envio:ie_c.id_envio,
+      :e_c.tit_cod_caja:ie_c.tit_cod_caja,
+      :e_c.sec_cod_caja:ie_c.sec_cod_caja,
+      :e_c.nro_obra:ie_c.nro_obra,
+      :e_c.anio_mes_desde:ie_c.anio_mes_desde,
+      :e_c.anio_mes_hasta:ie_c.anio_mes_hasta,
+      :e_c.procedencia:ie_c.procedencia,
+      :e_c.origen:ie_c.origen,
+      TO_DATE(:e_c.fecha_envio,'YYYYMMDDHH24MISS'),
+      :e_c.usuario_ult_act:ie_c.usuario_ult_act,
+      TO_DATE(:e_c.fecha_ult_act,'YYYYMMDDHH24MISS'),
+      :e_c.tit_nro_int_emp:ie_c.tit_nro_int_emp,
+      :e_c.tit_nro_int_contr:ie_c.tit_nro_int_contr,
+      :e_c.sec_nro_int_emp:ie_c.sec_nro_int_emp,
+      :e_c.sec_nro_int_contr:ie_c.sec_nro_int_contr,
+      :e_c.secuencia:ie_c.secuencia,
+      :e_c.fecha_presentacion:ie_c.fecha_presentacion,
+      :e_c.agente_emisor:ie_c.agente_emisor,
+      :e_c.usuario:ie_c.usuario,
+      :e_c.razon_social:ie_c.razon_social,
+      :e_c.direccion:ie_c.direccion,
+      :e_c.telefono:ie_c.telefono,
+      :e_c.fax:ie_c.fax,
+      :e_c.tipo_contribuyente:ie_c.tipo_contribuyente,
+      :e_c.descripcion:ie_c.descripcion,
+      :e_c.operacion:ie_c.operacion,
+      :e_c.estado_obra:ie_c.estado_obra,
+      :e_c.forma_realizacion:ie_c.forma_realizacion,
+      :e_c.actividad_principal:ie_c.actividad_principal,
+      :e_c.soporte:ie_c.soporte,
+      /* :e_c.version:ie_c.version);  */
+        :e_c.id_grupo:ie_c.id_grupo
+    );
+
+  error = SQLGetError();
+  if (error!=SQL_OK)
+  {
+    ErrorLog("ins_cab_nomina","ins_env_cab",INSERT_ERR,
+               "ERROR EN INSERT DE ENVIOS_CABEZALES");
+    error=TRUE;
+  }/* if */
+
+return error;
+}
+
+/*===============================================================*/
+/* Function : ins_env_nom                                        */
+/* Purpose  : Inserta en Envios_nominas                          */
+/*                                                               */
+/*                                                               */
+/* Returns  :  TRUE = hay error , FALSE = todo bien              */
+/* Receives :                                                    */
+/*  type        Name       I/O             Description           */
+/* ---------  -----------  ---   ------------------------------  */
+/*  Tenvios_nominas e_n     I    Estructura con datos de         */
+/*                               ENVIOS_NOMINAS                  */
+/*  Tienvios_nominas ie_n   I    Indicadores                     */
+/*===============================================================*/
+int ins_env_nom( Tenvios_nominas   e_n,
+                 Tienvios_nominas ie_n)
+{
+  int error=FALSE;
+
+  #ifdef _DEPURACION_
+    printf("-----------------    ENVIOS_NOMINAS    --------------------------\n");
+    printf("e_n.ec_id_envio....................[%ld]\n", e_n.ec_id_envio);
+    printf("e_n.anio_mes.......................[%d]\n", e_n.anio_mes);
+    printf("e_n.monto_imponible................[%s]\n", e_n.monto_imponible);
+    printf("e_n.declr_correlativo..............[%ld]\n", e_n.declr_correlativo);
+    printf("e_n.codigo_aporte..................[%s]\n", e_n.codigo_aporte);
+    printf("e_n.estado.........................[%s]\n", e_n.estado);
+    printf("e_n.estado_transferencia_distrib...[%s]\n", e_n.estado_transferencia_distrib);
+    printf("-----------------------------------------------------------------\n");
+  #endif
+
+  EXEC SQL
+    INSERT INTO ENVIOS_NOMINAS
+    (
+        EC_ID_ENVIO,
+        ANIO_MES,
+        MONTO_IMPONIBLE,
+        DECLR_CORRELATIVO,
+        CODIGO_APORTE,
+        ESTADO,
+        ESTADO_TRANSFERENCIA_DISTRIB
+    )
+    VALUES
+    (
+        :e_n.ec_id_envio:ie_n.ec_id_envio,
+        :e_n.anio_mes:ie_n.anio_mes,
+        :e_n.monto_imponible:ie_n.monto_imponible,
+        :e_n.declr_correlativo:ie_n.declr_correlativo,
+        :e_n.codigo_aporte:ie_n.codigo_aporte,
+        :e_n.estado:ie_n.estado,
+        :e_n.estado_transferencia_distrib:ie_n.estado_transferencia_distrib
+    );
+
+  error=SQLGetError();
+  if (error!=SQL_OK)
+  {
+      ErrorLog("ins_cab_nomina","ins_env_nom",INSERT_ERR,
+                "ERROR EN INSERT DE ENVIOS_NOMINAS");
+      error=TRUE;
+  }/* if */
+
+return error;
+}
+
+/* EOF */
+

@@ -1,0 +1,403 @@
+/**********************************************************************/
+/*------------------- General Information ----------------------------*/
+/*                                                                    */
+/* Source File Name :                                                 */
+/* Project      : BPS                                                 */
+/* Module       : ins_lin_nomina.pc                                   */
+/* Release      : 1.0                                                 */
+/* Author       : Daniel Nieves                                       */
+/* Date         : lunes 9 de octubre de 2000                          */
+/* Purpose      : SSA8273 - Modulo 3                                  */
+/*                                                                    */
+/* ------------------ Technical Information ------------------------- */
+/*                                                                    */
+/* PreCompiler      : Pro*C/C++: Release 2.2.4.0.0                    */
+/* Compiler         :                                                 */
+/*                                                                    */
+/* ------------------------ Contents -------------------------------- */
+/*                                                                    */
+/* ------------------------ History --------------------------------- */
+/*                                                                    */
+/* History of changes   : (SSAs)                                      */
+/*                                                                    */
+/*    Date    Author                  Description                     */
+/*  --------  --------------------    ------------------------------- */
+/*  27/09/00  Daniel Nieves           SSA8273 - Migración de nominas  */
+/*                    posteriores a 199904 desde                      */
+/*                    distribución                                    */
+/*                                                                    */
+/*                                                                    */
+/**********************************************************************/
+#include <stdio.h>
+#include <string.h>
+#include "bps_proc.h"
+#include "almacen_temp.h"
+
+/*===============================================================*/
+/* Function   : ins_env_lin                                      */
+/* Purpose  : Inserta en Envios_lineas                           */
+/*                                                               */
+/*                                                               */
+/* Returns  :  TRUE = hay error , FALSE = todo bien              */
+/* Receives   :                                                  */
+/*  type        Name     I/O             Description             */
+/*   ---------  -----------  ---   ------------------------------*/
+/*  Tenvios_lineas e_l   I  Estructura con info. de envios Lineas*/
+/*  Tienvios_lineas ie_l     I       indicadores                 */
+/*===============================================================*/
+
+int ins_env_lin( Tenvios_lineas   e_l,
+                 Tienvios_lineas ie_l)
+{
+
+  int error=FALSE;
+
+  #ifdef _DEPURACION_FINA_
+    printf("------------------   ENVIOS_LINEAS   ----------------------------\n");
+    printf("e_l.en_ec_id_envio................[%ld]\n", e_l.en_ec_id_envio );
+    printf("e_l.en_anio_mes...................[%d]\n", e_l.en_anio_mes  );
+    printf("e_l.nro_linea.....................[%ld]\n", e_l.nro_linea  );
+    printf("e_l.ela_ela_id....................[%ld]\n", e_l.ela_ela_id  );
+    printf("e_l.elp_elp_id....................[%ld]\n", e_l.elp_elp_id  );
+    printf("e_l.elr_elr_id....................[%ld]\n", e_l.elr_elr_id  );
+    printf("e_l.nro_linea_decl................[%ld]\n", e_l.nro_linea_decl  );
+    printf("e_l.tipo_documento................[%s]\n", e_l.tipo_documento  );
+    printf("e_l.documento.....................[%s]\n", e_l.documento  );
+    printf("e_l.origen........................[%s]\n", e_l.origen );
+    printf("e_l.fecha_transferencia_distrib...[%s]\n", e_l.fecha_transferencia_distrib  );
+
+    printf(".....ie_l.en_ec_id_envio................[%d]\n", ie_l.en_ec_id_envio );
+    printf(".....ie_l.en_anio_mes...................[%d]\n",ie_l.en_anio_mes  );
+    printf(".....ie_l.nro_linea.....................[%d]\n",ie_l.nro_linea  );
+    printf(".....ie_l.ela_ela_id....................[%d]\n",ie_l.ela_ela_id  );
+    printf(".....ie_l.elp_elp_id....................[%d]\n",ie_l.elp_elp_id  );
+    printf(".....ie_l.elr_elr_id....................[%d]\n",ie_l.elr_elr_id  );
+    printf(".....ie_l.nro_linea_decl................[%d]\n",ie_l.nro_linea_decl  );
+    printf(".....ie_l.tipo_documento................[%d]\n",ie_l.tipo_documento  );
+    printf(".....ie_l.documento.....................[%d]\n",ie_l.documento  );
+    printf(".....ie_l.origen........................[%d]\n", ie_l.origen );
+    printf(".....ie_l.fecha_transferencia_distrib...[%d]\n",ie_l.fecha_transferencia_distrib  );
+    printf("-----------------------------------------------------------------\n");
+  #endif
+
+
+  EXEC SQL
+        INSERT INTO  ENVIOS_LINEAS
+        (
+          EN_EC_ID_ENVIO,
+          EN_ANIO_MES,
+          NRO_LINEA,
+          ELA_ELA_ID,
+          ELP_ELP_ID,
+          ELR_ELR_ID,
+          NRO_LINEA_DECL,
+          TIPO_DOCUMENTO,
+          DOCUMENTO,
+          ORIGEN,
+          FECHA_TRANSFERENCIA_DISTRIB,
+          NRO_PAGINA
+        )
+        VALUES
+        (
+          :e_l.en_ec_id_envio:ie_l.en_ec_id_envio,
+          :e_l.en_anio_mes:ie_l.en_anio_mes,
+          :e_l.nro_linea:ie_l.nro_linea,
+          :e_l.ela_ela_id:ie_l.ela_ela_id,
+          :e_l.elp_elp_id:ie_l.elp_elp_id,
+          :e_l.elr_elr_id:ie_l.elr_elr_id,
+          :e_l.nro_linea_decl:ie_l.nro_linea_decl,
+          :e_l.tipo_documento:ie_l.tipo_documento,
+          :e_l.documento:ie_l.documento,
+          :e_l.origen:ie_l.origen,
+          TO_DATE(:e_l.fecha_transferencia_distrib:ie_l.fecha_transferencia_distrib,'YYYYMMDD'),
+          1
+        );
+
+  error = SQLGetError();
+  if (error!=SQL_OK)
+  {
+      ErrorLog("ins_lin_nomina", "ins_env_lin", INSERT_ERR, "ERROR EN INSERT DE ENVIOS_LINEAS");
+      error=TRUE;
+  }/* if */
+  return error;
+}
+
+/*===============================================================*/
+/* Function   : ins_env_lin_per                                  */
+/* Purpose  : Inserta en Envios_lineas_personas                  */
+/*                                                               */
+/*                                                               */
+/* Returns  :  TRUE = hay error , FALSE = todo bien              */
+/* Receives   :                                                  */
+/*  type        Name     I/O             Description             */
+/*   ---------  -----------  ---   ------------------------------*/
+/*  Tenvios_lineas e_l_p       I       Estructura con info. de envios*/
+/*                                   lineas personas             */
+/*  Tienvios_lineas ie_l_p     I       indicadores               */
+/*===============================================================*/
+
+int ins_env_lin_per( Tenvios_lineas_personas   e_l_p,
+                     Tienvios_lineas_personas ie_l_p)
+{
+
+  int error=FALSE;
+
+  #ifdef _DEPURACION_
+    printf("-----------------   ENVIOS_LINEAS_PERSONAS   --------------------\n");
+    printf("e_l_p.elp_id.............[%ld]\n", e_l_p.elp_id);
+    printf("e_l_p.apellido_1.........[%s]\n", e_l_p.apellido_1);
+    printf("e_l_p.apellido_2.........[%s]\n", e_l_p.apellido_2);
+    printf("e_l_p.nombre_1...........[%s]\n", e_l_p.nombre_1);
+    printf("e_l_p.nombre_2...........[%s]\n", e_l_p.nombre_2);
+    printf("e_l_p.fecha_nacimiento...[%s]\n", e_l_p.fecha_nacimiento);
+    printf("e_l_p.sexo...............[%s]\n", e_l_p.sexo);
+    printf("e_l_p.nacionalidad.......[%s]\n", e_l_p.nacionalidad);
+
+    #ifdef _DEPURACION_FINA_
+      printf(".....ie_l_p.elp_id.............[%d]\n", ie_l_p.elp_id);
+      printf(".....ie_l_p.apellido_1.........[%d]\n", ie_l_p.apellido_1);
+      printf(".....ie_l_p.apellido_2.........[%d]\n", ie_l_p.apellido_2);
+      printf(".....ie_l_p.nombre_1...........[%d]\n", ie_l_p.nombre_1);
+      printf(".....ie_l_p.nombre_2...........[%d]\n", ie_l_p.nombre_2);
+      printf(".....ie_l_p.fecha_nacimiento...[%d]\n", ie_l_p.fecha_nacimiento);
+      printf(".....ie_l_p.sexo...............[%d]\n", ie_l_p.sexo);
+      printf(".....ie_l_p.nacionalidad.......[%d]\n", ie_l_p.nacionalidad);
+      printf("-----------------------------------------------------------------\n");
+    #endif
+  #endif
+
+
+  EXEC SQL
+        INSERT INTO  ENVIOS_LINEAS_PERSONAS
+        (
+          ELP_ID,
+          APELLIDO_1,
+          APELLIDO_2,
+          NOMBRE_1,
+          NOMBRE_2,
+          FECHA_NACIMIENTO,
+          SEXO,
+          NACIONALIDAD
+          /* ACTIVIDAD_PRINCIPAL */
+        )
+        VALUES
+        (
+          :e_l_p.elp_id:ie_l_p.elp_id,
+          :e_l_p.apellido_1:ie_l_p.apellido_1,
+          :e_l_p.apellido_2:ie_l_p.apellido_2,
+          :e_l_p.nombre_1:ie_l_p.nombre_1,
+          :e_l_p.nombre_2:ie_l_p.nombre_2,
+          :e_l_p.fecha_nacimiento:ie_l_p.fecha_nacimiento,
+          :e_l_p.sexo:ie_l_p.sexo,
+          :e_l_p.nacionalidad:ie_l_p.nacionalidad
+        );
+
+  error = SQLGetError();
+  if (error!=SQL_OK)
+  {
+    ErrorLog("ins_lin_nomina", "ins_env_lin_per", INSERT_ERR, "ERROR EN INSERT DE ENVIOS_LINEAS_PERSONAS");
+    error=TRUE;
+  }/* if */
+
+  return error;
+}
+
+
+/*=================================================================*/
+/* Function   :  ins_env_lin_act                                   */
+/* Purpose  :  Inserta en Envios_lineas_actividades                */
+/*                                                                 */
+/*                                                                 */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                */
+/* Receives   :                                                    */
+/*  type        Name     I/O             Description               */
+/*   ---------  -----------  ---   --------------------------------*/
+/*  Tenvios_lineas_actividades e_l_a Estructura con info. de envios*/
+/*                                   lineas personas               */
+/*  Tienvios_lineas_actividades ie_l_a  indicadores                */
+/*=================================================================*/
+
+int ins_env_lin_act( Tenvios_lineas_actividades  e_l_a,
+                     Tienvios_lineas_actividades ie_l_a)
+{
+
+  int error=FALSE;
+
+  #ifdef _DEPURACION_
+    printf("-------------   ENVIOS_LINEAS_ACTIVIDADES   ---------------------\n");
+    printf("e_l_a.ela_id................[%ld]\n", e_l_a.ela_id);
+    printf("e_l_a.fecha_desde...........[%s]\n", e_l_a.fecha_desde);
+    printf("e_l_a.fecha_hasta...........[%s]\n", e_l_a.fecha_hasta);
+    printf("e_l_a.acumulacion_laboral...[%s]\n", e_l_a.acumulacion_laboral);
+    printf("e_l_a.fecha_ingreso.........[%s]\n", e_l_a.fecha_ingreso);
+    printf("e_l_a.horas_semanales.......[%s]\n", e_l_a.horas_semanales);
+    printf("e_l_a.vinculo_funcional.....[%s]\n", e_l_a.vinculo_funcional);
+    printf("e_l_a.computos_especiales...[%s]\n", e_l_a.computos_especiales);
+    printf("e_l_a.causal_baja...........[%s]\n", e_l_a.causal_baja);
+    printf("e_l_a.dia_baja..............[%s]\n", e_l_a.dia_baja);
+    printf("e_l_a.local_empresa.........[%s]\n", e_l_a.local_empresa);
+    printf("e_l_a.tipo_remuneracion.....[%s]\n", e_l_a.tipo_remuneracion);
+    printf("e_l_a.codigo_exoneracion....[%s]\n", e_l_a.codigo_exoneracion);
+
+    #ifdef _DEPURACION_FINA_
+      printf(".....ie_l_a.ela_id................[%d]\n", ie_l_a.ela_id);
+      printf(".....ie_l_a.fecha_desde...........[%d]\n", ie_l_a.fecha_desde);
+      printf(".....ie_l_a.fecha_hasta...........[%d]\n", ie_l_a.fecha_hasta);
+      printf(".....ie_l_a.acumulacion_laboral...[%d]\n", ie_l_a.acumulacion_laboral);
+      printf(".....ie_l_a.fecha_ingreso.........[%d]\n", ie_l_a.fecha_ingreso);
+      printf(".....ie_l_a.horas_semanales.......[%d]\n", ie_l_a.horas_semanales);
+      printf(".....ie_l_a.vinculo_funcional.....[%d]\n", ie_l_a.vinculo_funcional);
+      printf(".....ie_l_a.computos_especiales...[%d]\n", ie_l_a.computos_especiales);
+      printf(".....ie_l_a.causal_baja...........[%d]\n", ie_l_a.causal_baja);
+      printf(".....ie_l_a.dia_baja..............[%d]\n", ie_l_a.dia_baja);
+      printf(".....ie_l_a.local_empresa.........[%d]\n", ie_l_a.local_empresa);
+      printf(".....ie_l_a.tipo_remuneracion.....[%d]\n", ie_l_a.tipo_remuneracion);
+      printf(".....ie_l_a.codigo_exoneracion....[%d]\n", ie_l_a.codigo_exoneracion);
+      printf("-----------------------------------------------------------------\n");
+    #endif
+  #endif
+
+  EXEC SQL
+        INSERT INTO  ENVIOS_LINEAS_ACTIVIDADES
+        (
+          ELA_ID,
+          FECHA_DESDE,
+          FECHA_HASTA,
+          ACUMULACION_LABORAL,
+          FECHA_INGRESO,
+          HORAS_SEMANALES,
+          VINCULO_FUNCIONAL,
+          COMPUTOS_ESPECIALES,
+          CAUSAL_BAJA,
+          DIA_BAJA,
+          LOCAL_EMPRESA,
+          TIPO_REMUNERACION,
+          CODIGO_EXONERACION
+        )
+        VALUES
+        (
+          :e_l_a.ela_id:ie_l_a.ela_id,
+          :e_l_a.fecha_desde:ie_l_a.fecha_desde,
+          :e_l_a.fecha_hasta:ie_l_a.fecha_hasta,
+          :e_l_a.acumulacion_laboral:ie_l_a.acumulacion_laboral,
+          :e_l_a.fecha_ingreso:ie_l_a.fecha_ingreso,
+          :e_l_a.horas_semanales:ie_l_a.horas_semanales,
+          :e_l_a.vinculo_funcional:ie_l_a.vinculo_funcional,
+          :e_l_a.computos_especiales:ie_l_a.computos_especiales,
+          :e_l_a.causal_baja:ie_l_a.causal_baja,
+          :e_l_a.dia_baja:ie_l_a.dia_baja,
+          :e_l_a.local_empresa:ie_l_a.local_empresa,
+          :e_l_a.tipo_remuneracion:ie_l_a.tipo_remuneracion,
+          :e_l_a.codigo_exoneracion:ie_l_a.codigo_exoneracion
+        );
+
+  error = SQLGetError();
+  if (error!=SQL_OK)
+  {
+    ErrorLog("ins_lin_nomina", "ins_env_lin_act", INSERT_ERR, "ERROR EN INSERT DE ENVIOS_LINEAS_ACTIVIDADES");
+    error=TRUE;
+  }/* if */
+
+  return error;
+}
+
+/*========================================================================*/
+/* Function   : ins_env_lin_rem                                           */
+/* Purpose  :  Inserta en Envios_lineas_remuneraciones                    */
+/*                                                                        */
+/*                                                                        */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                       */
+/* Receives   :                                                           */
+/*  type        Name     I/O             Description                      */
+/*   ---------  -----------  ---   ------------------------------------   */
+/*  Tenvios_lineas_remuneraciones e_l_r Estructura con info. de envios    */
+/*                                   lineas remuneraciones                */
+/*  Tienvios_lineas_remuneraciones ie_l_r  indicadores                    */
+/*========================================================================*/
+
+int ins_env_lin_rem( Tenvios_lineas_remuneraciones   e_l_r,
+                     Tienvios_lineas_remuneraciones ie_l_r)
+{
+
+  int error=FALSE;
+
+  #ifdef _DEPURACION_
+    printf("--------------   ENVIOS_LINEAS_REMUNEACIONES   ------------------\n");
+    printf("e_l_r.elr_id....................[%ld]\n", e_l_r.elr_id);
+    printf("e_l_r.acumulacion_laboral.......[%s]\n", e_l_r.acumulacion_laboral);
+    printf("e_l_r.concepto..................[%s]\n", e_l_r.concepto);
+    printf("e_l_r.remuneracion_imponible....[%s]\n", e_l_r.remuneracion_imponible);
+    printf("e_l_r.categoria.................[%s]\n", e_l_r.categoria);
+    printf("e_l_r.dias_trabajados...........[%s]\n", e_l_r.dias_trabajados);
+    printf("e_l_r.horas_trabajadas..........[%s]\n", e_l_r.horas_trabajadas);
+    printf("e_l_r.asignaciones_familiares...[%s]\n", e_l_r.asignaciones_familiares);
+    printf("e_l_r.caja_actividad............[%s]\n", e_l_r.caja_actividad);
+    printf("e_l_r.jornal....................[%s]\n", e_l_r.jornal);
+    printf("e_l_r.otros_haberes.............[%s]\n", e_l_r.otros_haberes);
+    printf("e_l_r.empresa_habilitante.......[%s]\n", e_l_r.empresa_habilitante);
+    printf("e_l_r.seguro_salud..............[%s]\n", e_l_r.seguro_salud);
+
+    #ifdef _DEPURACION_FINA_
+      printf(".....ie_l_r.elr_id....................[%d]\n", ie_l_r.elr_id);
+      printf(".....ie_l_r.acumulacion_laboral.......[%d]\n", ie_l_r.acumulacion_laboral);
+      printf(".....ie_l_r.concepto..................[%d]\n", ie_l_r.concepto);
+      printf(".....ie_l_r.remuneracion_imponible....[%d]\n", ie_l_r.remuneracion_imponible);
+      printf(".....ie_l_r.categoria.................[%d]\n", ie_l_r.categoria);
+      printf(".....ie_l_r.dias_trabajados...........[%d]\n", ie_l_r.dias_trabajados);
+      printf(".....ie_l_r.horas_trabajadas..........[%d]\n", ie_l_r.horas_trabajadas);
+      printf(".....ie_l_r.asignaciones_familiares...[%d]\n", ie_l_r.asignaciones_familiares);
+      printf(".....ie_l_r.caja_actividad............[%d]\n",  ie_l_r.caja_actividad);
+      printf(".....ie_l_r.jornal....................[%d]\n",  ie_l_r.jornal);
+      printf(".....ie_l_r.otros_haberes.............[%d]\n",  ie_l_r.otros_haberes);
+      printf(".....ie_l_r.empresa_habilitante.......[%d]\n",  ie_l_r.empresa_habilitante);
+      printf(".....ie_l_r.seguro_salud..............[%d]\n",  ie_l_r.seguro_salud);
+      printf("-----------------------------------------------------------------\n");
+    #endif
+  #endif
+
+  EXEC SQL
+        INSERT INTO  ENVIOS_LINEAS_REMUNERACIONES
+        (
+          ELR_ID,
+          ACUMULACION_LABORAL,
+          CONCEPTO,
+          REMUNERACION_IMPONIBLE,
+          CATEGORIA,
+          DIAS_TRABAJADOS,
+          HORAS_TRABAJADAS,
+          ASIGNACIONES_FAMILIARES,
+          CAJA_ACTIVIDAD,
+          JORNAL,
+          OTROS_HABERES,
+          EMPRESA_HABILITANTE,
+          SEGURO_SALUD
+        )
+        VALUES
+        (
+          :e_l_r.elr_id:ie_l_r.elr_id,
+          :e_l_r.acumulacion_laboral:ie_l_r.acumulacion_laboral,
+          :e_l_r.concepto:ie_l_r.concepto,
+          :e_l_r.remuneracion_imponible:ie_l_r.remuneracion_imponible,
+          :e_l_r.categoria:ie_l_r.categoria,
+          :e_l_r.dias_trabajados:ie_l_r.dias_trabajados,
+          :e_l_r.horas_trabajadas:ie_l_r.horas_trabajadas,
+          :e_l_r.asignaciones_familiares:ie_l_r.asignaciones_familiares,
+          :e_l_r.caja_actividad:ie_l_r.caja_actividad,
+          :e_l_r.jornal:ie_l_r.jornal,
+          :e_l_r.otros_haberes:ie_l_r.otros_haberes,
+          :e_l_r.empresa_habilitante:ie_l_r.empresa_habilitante,
+          :e_l_r.seguro_salud:ie_l_r.seguro_salud
+        );
+
+  error = SQLGetError();
+  if (error!=SQL_OK)
+  {
+    ErrorLog("ins_lin_nomina", "ins_env_lin_rem" ,INSERT_ERR, "ERROR EN INSERT DE ENVIOS_LINEAS_REMUNERACIONES");
+    error=TRUE;
+  }/* if */
+
+  return error;
+}
+
+/* EOF */
+

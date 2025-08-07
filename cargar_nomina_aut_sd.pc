@@ -1,0 +1,2019 @@
+/******************************************************************************/
+/*------------------- General Information ------------------------------------*/
+/*                                                                            */
+/* Source File Name :                                                         */
+/* Project      : BPS                                                         */
+/* Module       : cargar_nomina_aut_sd.pc                                     */
+/* Release      : 1.0                                                         */
+/* Author       : Carla Facal  - Bruno Bongiovanni                            */
+/* Date         : martes 28 de marzo de 2001                                  */
+/* Purpose      : SSA9191 - Modulo                                            */
+/*                                                                            */
+/* ------------------ Technical Information --------------------------------- */
+/*                                                                            */
+/* PreCompiler      : Pro*C/C++: Release 2.2.4.0.0                            */
+/* Compiler         :                                                         */
+/*                                                                            */
+/* ------------------------ Contents ---------------------------------------- */
+/*                                                                            */
+/* ------------------------ History ----------------------------------------- */
+/*                                                                            */
+/* History of changes   : (SSAs)                                              */
+/*                                                                            */
+/*    Date    Author              Description                                 */
+/*  --------  ----------------    ------------------------------------------- */
+/*            Carla Facal         SSA9191 - Generacion de Nominas             */
+/*                                AUTOMATICAS para aportacion                 */
+/*                                Servicio Doméstico                          */
+/*            Carla Facal         SSA9251 - Generación de                     */
+/*                                Rectificativas SD                           */
+/* 26/03/2002 B.B.                Prorrateo Jornales SD - Ssa 11974           */
+/* 18/12/2002 B.B.                SSA 14159 - No cortar x PERSONAS            */
+/* 18/03/2003 Carla Facal         SSA 14559 - Cambio funcional RURAL          */
+/* 29/04/2003 Carla Facal         SSA 14765 - No reportar error 628           */
+/*            Mauricio Klivzov    SSA 16102 - Actividades de GAFI             */
+/* 23/06/2005 Sergio Capretti     SSA 18929 - Corrección Causal_Egreso        */
+/* 15/12/2006 Sergio Capretti     SSA 22056 - Reforma-Nuevos Conceptos        */
+/* 30/11/2007 Robert Bozzo        SSA 23452 - Partidas exclusivas de SS       */
+/* 27/12/2007 Sergio Capretti     SSA 23722 - No Prorratear Concepto 8        */
+/* 15/09/2009 Sergio Capretti     SSA 25501 - Utilizar Libreria de Subsidios  */
+/* 21/01/2011 Sergio Capretti     SSA 26945 - Rem Minima para Jornaleros      */
+/* 27/06/2016 Felipe Palacios     SSA 30949 - Sumar presentismo AG por egreso */
+/* 24/08/2016 Felipe Palacios     SSA 30999 - Asistentes Personales II        */
+/* 10/11/2017 Lourdes Cardozo     SSA 31831 - Tratamiento para el VF 56       */
+/* 15/10/2021 B.B.                SSA 34359 - Coeficientes para S.V. VF 115   */
+/******************************************************************************/
+
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include "bps_proc.h"
+#include "cargar_nomina_aut.h"
+
+
+#define RAUT_GENERA_CARGAR_SD "RAUT_GENERA - cargar_nomina_aut_sd"
+
+long nro_linea;
+long nro_decl_linea;
+extern char fecha_global_proceso[LEN_FECHA+3];
+
+
+/*====================================================================*/
+/* Function : Genera_Datos_Nomaut_Sd                                  */
+/* Purpose  : Selecciona la informacion a generar para un             */
+/*            Contribuyente/AnioMes Dado.                             */
+/*                                                                    */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                   */
+/* Receives :                                                         */
+/* type              Name      I/O  Description                       */
+/* ---------------- ---------- --- -----------------------------------*/
+/* TEmpresas_nomaut emp_nomaut  I  Info. de la Empresa/Contrib a      */
+/*                                 Generar                            */
+/* long*            pa_idenvio  O  Id de Envio generado para la Nomina*/
+/* int*             paestado_rect I/O  estado_rect                    */
+/*====================================================================*/
+int Genera_Datos_Nomaut_Sd( TEmpresas_nomaut emp_nomaut,
+                            long * pa_idenvio,
+                            int * paestado_rect)
+{
+  short cabezal_grabado;
+  char  descripcion[81];
+  char  causa_err[200];
+  int   error= FALSE;
+  int   cant_decl=0, estado_rect=0;
+  long  v_idenvio = 0, aux_decl;
+  Tnomautsd  nomaut;
+  Tinomautsd inomaut;
+
+  /*long nro_int_per;*/
+  int  tit_cod_caja;
+  long  tit_nro_int_emp;
+  long  tit_nro_int_contr;
+  int  anio_mes_desde;
+  int  anio_mes_hasta;
+
+  long pers_identificador = 0;
+  int acumulacion_laboral=0;
+  char fecha_inicio[LEN_FECHA+1];
+  char fecha_baja[LEN_FECHA+1];
+  char fecha_cese[LEN_FECHA+1];
+  long causal_egreso = 0;
+  /* SSA 29672 */
+  long seguro_salud       = 0;
+  int vinculo_funcional   = 0;
+  
+  short i_pers_identificador  = -1;
+  short i_acumulacion_laboral = -1;
+  short i_fecha_inicio        = -1;
+  short i_fecha_baja          = -1;
+  short i_fecha_cese          = -1;
+  short i_causal_egreso       = -1;
+
+  int pa_respuesta=0;
+  int primera_vez = 1;
+  int aux = 0;
+
+  memset(&inomaut, 0, sizeof(Tinomautsd));
+
+  strcpy(descripcion,"GENERACION NOMINAS AUTOMATICAS");
+  sprintf(causa_err,"IntEmp [%ld] IntCont[%ld] AMes[%d]",
+                  emp_nomaut.tit_nro_int_emp,
+                  emp_nomaut.tit_nro_int_contr,
+                  emp_nomaut.anio_mes_desde);
+
+  fecha_inicio[0] = '\0';
+  fecha_baja[0]   = '\0';
+  fecha_cese[0]   = '\0';
+
+  printf("+----------------------------------------------------------------+\n");
+  printf("+-           S E R V I C I O   D O M E S T I C O                -+\n");
+  printf("+----------------------------------------------------------------+\n");
+  printf("emp_nomaut.tit_cod_caja.........[%d]\n",emp_nomaut.tit_cod_caja);
+  printf("emp_nomaut.tit_nro_int_emp......[%ld]\n",emp_nomaut.tit_nro_int_emp);
+  printf("emp_nomaut.tit_nro_int_contr....[%ld]\n",emp_nomaut.tit_nro_int_contr);
+  printf("emp_nomaut.anio_mes_desde.......[%d]\n",emp_nomaut.anio_mes_desde);
+  printf("emp_nomaut.anio_mes_hasta.......[%d]\n",emp_nomaut.anio_mes_hasta);
+  printf("emp_nomaut.sec_cod_caja.........[%d]\n",emp_nomaut.sec_cod_caja);
+  printf("emp_nomaut.sec_nro_int_emp......[%ld]\n",emp_nomaut.sec_nro_int_emp);
+  printf("emp_nomaut.sec_nro_int_contr....[%ld]\n",emp_nomaut.sec_nro_int_contr);
+  printf("emp_nomaut.nro_obra.............[%s]\n",emp_nomaut.nro_obra);
+  printf("emp_nomaut.secuencia............[%ld]\n",emp_nomaut.secuencia);
+  printf("emp_nomaut.tipo_contribuyente...[%d]\n",emp_nomaut.tipo_contribuyente);
+  printf("-----------------------------------------------------------------\n");
+
+
+  /* JOIN principal de personas */
+  /*16102**********************************/
+  aux_decl = 0;             /* el DECLR_CORRELATIVO se grabara en NULL en ENVIOS_NOMINAS */
+  cabezal_grabado = FALSE;
+
+  nro_linea = 0;            /* Nro de linea  en Envios_Lineas   */
+                            /* Campo NRO_LINEA en Envios_Lineas */
+  nro_decl_linea = 0;       /* Nro de linea que identifica a una persona/actividad */
+                            /* Campo NRO_LINEA_DECL en Envios_Lineas */
+
+  tit_nro_int_emp   = emp_nomaut.tit_nro_int_emp;
+  tit_nro_int_contr = emp_nomaut.tit_nro_int_contr;
+  tit_cod_caja      = emp_nomaut.tit_cod_caja;
+  anio_mes_desde    = emp_nomaut.anio_mes_desde;
+  anio_mes_hasta    = emp_nomaut.anio_mes_hasta;
+
+  /* Busco las actividades de la empresa*/
+  EXEC SQL EXECUTE
+  BEGIN
+      K_RHL_CONS_ACTIVIDADES_RHL.P_CONS_ACTIVIDADES_RHL(
+            NULL,
+            :tit_nro_int_emp,
+            :tit_nro_int_contr,
+            :tit_cod_caja,
+            NULL,
+            NULL,
+            NULL,
+            NULL,
+            NULL,
+            NULL,
+            NULL,
+            NULL,
+            NULL,
+            NULL,
+            TO_DATE(TO_CHAR(:anio_mes_desde),'YYYYMM'),
+            LAST_DAY(TO_DATE(TO_CHAR(:anio_mes_hasta),'YYYYMM')));
+  END;
+  END-EXEC;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog( RAUT_GENERA_CARGAR_SD , " Genera_Datos_Nomaut_Sd ", OPEN_ERR, causa_err);
+    error = TRUE;
+    return error;
+  }
+
+  for(;;) /* para cada declaracion */
+  {
+
+    EXEC SQL EXECUTE
+    BEGIN
+      K_RHL_CONS_ACTIVIDADES_RHL.P_FIN_ACTIVIDADES_RHL(:pa_respuesta);
+    END;
+    END-EXEC;
+
+    if ( SQLGetError() != SQL_OK ) {
+      printf("SQLGetError() = %d\n", SQLGetError());
+      error = TRUE;
+      return error;
+    }
+
+    if ((pa_respuesta == 1) && (primera_vez !=1))
+    { /* Si no hay respuesta y no es la primera vez --> termino el for */
+      /* Ya procesé todas las actividades en GAFI de la empresa        */
+      break;
+    }
+    else
+    {
+      if ((pa_respuesta == 1) && (primera_vez == 1))
+      /* Si no hay respuesta y es la primera vez --> retorno error  */
+      /* NO hay actividad en GAFI para la empresa                   */
+        return ERR_SIN_ACTIV_GAFI;
+    }
+
+    EXEC SQL EXECUTE
+    DECLARE
+        VAR_ACTIVIDAD_ID  NUMBER;
+        /*VAR_PERS_IDENTIFICADOR  NUMBER;*/
+        VAR_COD_APORTACION  NUMBER;
+        VAR_DESC_APORTACION VARCHAR2(200);
+        VAR_DESC_APORTACION_ABREV VARCHAR2(200);
+        VAR_EMPRESA_ID  NUMBER;
+        VAR_CONTRIBUYENTE_ID  NUMBER;
+        /*VAR_ACUMULACION_LABORAL NUMBER;*/
+        VAR_FECHA_INGRESO DATE;
+        VAR_LOCAL NUMBER;
+        VAR_FECHA_ALTA  DATE;
+        VAR_FECHA_ORIGEN_ALTA DATE;
+        VAR_COD_ORIGEN_DATOS  NUMBER;
+        VAR_DESC_ORIG_DATOS VARCHAR2(200);
+        VAR_DESC_ORIG_DATOS_ABREV VARCHAR2(200);
+        VAR_FECHA_ORIGEN_BAJA DATE;
+        /*VAR_FECHA_BAJA  DATE;*/
+        VAR_COD_CAUSAL_BAJA NUMBER;
+        VAR_DESC_COD_CAUSAL_BAJA  VARCHAR2(200);
+        /*VAR_FECHA_EGRESO  DATE;*/
+        /*VAR_COD_CAUSAL_EGRESO NUMBER;*/
+        VAR_DESC_COD_CAUSAL_EGRESO  VARCHAR2(200);
+        VAR_DESC_COD_CAUS_EGRESO_ABREV  VARCHAR2(200);
+        VAR_TRANSACCION_ID  NUMBER;
+        VAR_COD_TIPO_TRANS  NUMBER;
+        VAR_COD_SUB_TIPO_TRANS  NUMBER;
+        VAR_DESC_TIPO_TRANS VARCHAR2(200);
+        VAR_DESC_SUB_TIPO_TRANS VARCHAR2(200);
+        VAR_COD_SEGURO_SALUD  NUMBER;
+        VAR_DESC_COD_SEGURO_SALUD VARCHAR2(200);
+        VAR_COD_VINCULO_FUNCIONAL NUMBER;
+        VAR_DESC_COD_VINCULO_FUNCIONAL  VARCHAR2(200);
+        VAR_UACT  VARCHAR2(200);
+
+    BEGIN
+      K_RHL_CONS_ACTIVIDADES_RHL.P_LEER_ACTIVIDADES_RHL(
+                  VAR_ACTIVIDAD_ID,
+                  :pers_identificador:i_pers_identificador,   /* pers_identificador*/
+                  VAR_COD_APORTACION,
+                  VAR_DESC_APORTACION,
+                  VAR_DESC_APORTACION_ABREV,
+                  VAR_EMPRESA_ID,
+                  VAR_CONTRIBUYENTE_ID,
+                  :acumulacion_laboral:i_acumulacion_laboral, /* acumulacion_laboral */
+                  :fecha_inicio:i_fecha_inicio,               /* fecha_inicio */
+                  VAR_LOCAL,
+                  VAR_FECHA_ALTA,
+                  VAR_FECHA_ORIGEN_ALTA,
+                  VAR_COD_ORIGEN_DATOS,
+                  VAR_DESC_ORIG_DATOS,
+                  VAR_DESC_ORIG_DATOS_ABREV,
+                  VAR_FECHA_ORIGEN_BAJA,
+                  :fecha_baja:i_fecha_baja,                   /* fecha_baja */
+                  VAR_COD_CAUSAL_BAJA,
+                  VAR_DESC_COD_CAUSAL_BAJA,
+                  :fecha_cese:i_fecha_cese,                   /* fecha_cese */
+                  :causal_egreso:i_causal_egreso,             /* causal_egreso */
+                  VAR_DESC_COD_CAUSAL_EGRESO,
+                  VAR_DESC_COD_CAUS_EGRESO_ABREV,
+                  VAR_TRANSACCION_ID,
+                  VAR_COD_TIPO_TRANS,
+                  VAR_COD_SUB_TIPO_TRANS,
+                  VAR_DESC_TIPO_TRANS,
+                  VAR_DESC_SUB_TIPO_TRANS,
+                  VAR_COD_SEGURO_SALUD,
+                  VAR_DESC_COD_SEGURO_SALUD,
+                  VAR_COD_VINCULO_FUNCIONAL,
+                  VAR_DESC_COD_VINCULO_FUNCIONAL,
+                  VAR_UACT);
+    END;
+    END-EXEC;
+
+    if( i_fecha_baja == -1 )
+    { /* Si la fecha_baja es NULL */
+
+    /*****************************************************************************/
+    /* SSA 29672 - Pasamos a consultar el Vinculo funcional y el Seguro de Salud */
+    /*              previo al tratamiento del mismo, luego se evalúa si el SS    */
+    /*              es el obtenido desde GAFI o se pisa con otro                 */
+    /*****************************************************************************/
+
+      error = Obtener_VF_SS_GAFI(   tit_nro_int_emp,       /* EMPRESA               */
+                                    tit_nro_int_contr,     /* CONTRIBUYENTE         */
+                                    tit_cod_caja,          /* APORTACION            */
+                                    anio_mes_desde,        /* MES de CARGO          */
+                                    pers_identificador,    /* IDENTIFICADOR PERSONA */
+                                    acumulacion_laboral,   /* ACUMULACION LABORAL   */
+                                  & vinculo_funcional,     /* OUT - VF  */
+                                  & seguro_salud);         /* OUT - SS  */
+      #ifdef _DEPURACION_FINA_
+        printf("-----------------------------------------------------------------\n");
+        printf("Obtener_VF_SS_GAFI Para Servicio Domestico\n");
+        printf("    --> Vinculo Funcional obtenido de GAFI = %d\n",vinculo_funcional);
+        printf("    --> Seguro de Salud   obtenido de GAFI = %ld\n",seguro_salud);
+        printf("-----------------------------------------------------------------\n");
+      #endif
+
+      if ( error ) {
+          if (error==TRUE)
+              return error;
+          if (error>600)
+              return error;
+      }
+
+
+      PoneNull(fecha_inicio,LEN_FECHA);
+      PoneNull(fecha_cese,LEN_FECHA);
+
+      primera_vez = primera_vez + 1;
+
+      nomaut.pers_identificador  = pers_identificador;
+      nomaut.acumulacion_laboral = acumulacion_laboral;
+
+      if ( i_fecha_inicio != -1 )
+          strcpy(nomaut.fecha_inicio, fecha_inicio);
+      else
+          nomaut.fecha_inicio[0] = '\0';
+
+      if ( i_fecha_cese != -1 )
+          strcpy(nomaut.fecha_cese, fecha_cese);
+      else
+          nomaut.fecha_cese[0] = '\0';
+
+     /*SSA 30999 Se aregla error en la carga del causal de egreso*/
+      if ( i_causal_egreso != -1 )
+          nomaut.causal_egreso       = causal_egreso;
+      else
+         nomaut.causal_egreso       = 0;
+      
+      /* SSA 29672 */
+      nomaut.seguro_salud       = seguro_salud;
+      nomaut.vinculo_funcional  = vinculo_funcional;
+
+      inomaut.i_pers_identificador  = i_pers_identificador;
+      inomaut.i_acumulacion_laboral = i_acumulacion_laboral;
+      inomaut.i_fecha_inicio        = i_fecha_inicio;
+      inomaut.i_fecha_cese          = i_fecha_cese;
+      inomaut.i_causal_egreso       = i_causal_egreso;
+
+
+      /* Busco los datos de la persona,   */
+      /*    nomaut->pais_emisor_doc       */
+      /*    nomaut->tipo_documento        */
+      /*    nomaut->clave_per             */
+      error= BuscarDatosPersona(pers_identificador, &nomaut);
+      if ( error ) {
+        printf("ERROR en BuscarDatosPersona\n ------> %s\n",causa_err);
+        if (error==TRUE)
+            return error;
+
+        if (error>600)
+            return error;
+      }
+
+      /* Busco los datos en SDF_REGISTRO_DOMESTICA            */
+      /* El parametro 0 indica que traigo todos los conceptos */
+      error = BuscarDatosFijos_SD(&nomaut, emp_nomaut,anio_mes_desde,0);
+      if ( error )
+      {
+          printf("ERROR en BuscarDatosFijos_SD -- Error [%ld]\n", error);
+          if (error==TRUE)
+            return error;
+
+          if (error>600)
+            return error;
+      }
+
+      /* Fin 16102 *********************************/
+
+      PoneNull(nomaut.complemento_disse,1);
+      PoneNull(nomaut.residencia,1);
+      PoneNull(nomaut.clave_per,14);
+      PoneNull(nomaut.tipo_documento,2);
+
+      printf("-----------------------------------------------------------------\n");
+      printf("nomaut.pers_identificador...............[%ld]\n", nomaut.pers_identificador);
+      printf("nomaut.acumulacion_laboral..............[%ld]\n", nomaut.acumulacion_laboral);
+      printf("nomaut.fecha_inicio.....................[%s]\n",nomaut.fecha_inicio);
+      printf("nomaut.fecha_cese.......................[%s]\n",nomaut.fecha_cese);
+      printf("nomaut.causal_egreso....................[%ld]\n",nomaut.causal_egreso);
+      /* SSA 29672 */
+      printf("nomaut.seguro_salud.....................[%ld]\n", nomaut.seguro_salud);
+      printf("nomaut.vinculo_funcional................[%d]\n", nomaut.vinculo_funcional);
+
+      printf("nomaut.pais_emisor......................[%ld]\n",nomaut.pais_emisor_doc);
+      printf("nomaut.tipo_documento...................[%s]\n",nomaut.tipo_documento);
+      printf("nomaut.clave_per........................[%s]\n",nomaut.clave_per);
+      /*estos valores no se cargan hoy en dia */
+      /*printf("nomaut.complemento_disse................[%s]\n",nomaut.complemento_disse);
+      printf("nomaut.coeficiente_smn..................[%f]\n",nomaut.coeficiente_smn);
+      printf("nomaut.nro_int_per......................[%ld]\n",nomaut.nro_int_per);*/
+      printf("nomaut.cant_jornales....................[%ld]\n",nomaut.cant_jornales);
+      printf("nomaut.residencia.......................[%s]\n",nomaut.residencia);
+      printf("nomaut.horas_semanales..................[%ld]\n", nomaut.horas_semanales);
+      printf("nomaut.tipo_remuneracion................[%ld]\n",nomaut.tipo_remuneracion);
+      printf("nomaut.remuneracion Concepto 1..........[%f]\n", nomaut.remuneracion);
+      printf("nomaut.cant_Nconceptos..................[%ld]\n", nomaut.cant_Nconceptos);
+      if (nomaut.cant_Nconceptos > 0)
+      {
+        aux = 0;
+        for(;;)
+        {
+            printf("nomaut.conceptos_irpf[%ld].concepto.......[%ld]\n",
+                    aux,nomaut.conceptos_irpf[aux].concepto);
+            printf("nomaut.conceptos_irpf[%ld].remuneracion...[%f]\n",
+                    aux,nomaut.conceptos_irpf[aux].remuneracion);
+            if (aux >= nomaut.cant_Nconceptos -1 )
+            {
+                break;
+            }
+            aux = aux +1;
+        }
+      }
+      printf("-----------------------------------------------------------------\n");
+
+      if (cabezal_grabado == FALSE)
+      {
+          /******* SE REUTILIZA Cargar_Nomina_Generacion_Aut ************/
+          error=Cargar_Nomina_Generacion_Aut(&v_idenvio,
+                                              descripcion,
+                                              emp_nomaut,
+                                              aux_decl);
+          if (error==TRUE)
+              return error;
+
+          if (error>600)
+              return error;
+
+          cabezal_grabado=TRUE;
+          /* Se genero el ID_ENVIO para la declaración empresa/persona/actividad */
+          *pa_idenvio= v_idenvio;
+      }
+
+      cant_decl++;
+
+      /* Nro de linea que identifica a una Persona/AcLaboral */
+      nro_decl_linea++;
+
+      /* Genero las Lineas de la Persona    */
+      /*      Envios_Lineas                 */
+      /*      Envios_Lineas_Personas        */
+      /*      Envios_Lineas_Actividades     */
+      /*      Envios_Lineas                 */
+      error=Generar_Lineas_Aut_Sd(v_idenvio,
+                                  nomaut,inomaut,
+                                  emp_nomaut);
+
+      if (error==TRUE)
+         return error;
+
+      if (error>600)
+         return error;
+    } /* end if , si fecha baja es no nula*/
+  } /* for */
+
+  if (cant_decl==0)
+  {
+    return ERR_NO_INFO_CONTR;
+  }
+
+  return error;
+
+} /*FIN - Genera_Datos_Nomaut_Sd*/
+
+
+
+/*====================================================================*/
+/* Function : Generar_Lineas_Aut_Sd                                   */
+/* Purpose  : Funcion primaria para realizar la generación de la      */
+/*            información correspondiente a la linea.                 */
+/*                                                                    */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                   */
+/* Receives :                                                         */
+/*  type             Name      I/O    Description                     */
+/* ----------------  --------- ---   ---------------------------------*/
+/*  long             v_idenvio  I    nro. Envio                       */
+/*  Tnomautsd        nomaut     I    Datos de la Persona a generar    */
+/*  Tinomautsd       inomaut    I    Indicadores para Datos-Persona   */
+/*  TEmpresas_nomaut emp_nomaut I    Informacion del Cabezal          */
+/*  Lista_Prod*      cabezal    I    puntero a la lista               */
+/*====================================================================*/
+int Generar_Lineas_Aut_Sd(long v_idenvio,
+                          Tnomautsd nomaut,Tinomautsd inomaut,
+                          TEmpresas_nomaut emp_nomaut)
+{
+  int error=FALSE;
+
+  error=Cargar_Lin_Nom_Generacion_Aut_Sd(v_idenvio,
+                                         nomaut,inomaut,
+                                         emp_nomaut.anio_mes_desde,
+                                         emp_nomaut);
+  if (error == TRUE)
+       return error;
+
+  #ifdef DEPURACION
+    printf("TOTAL DE TUPLAS EN ENVIOS_LINEAS: [%d]\n",nro_linea);
+    printf("Total de Lineas(personas) generadas : [%d]\n",nro_decl_linea);
+  #endif
+
+return error;
+
+} /*FIN - Generar_Lineas_Aut_Sd*/
+
+
+
+/*============================================================================*/
+/* Function :  Cargar_Lin_Nom_Generacion_Aut_Sd                               */
+/* Purpose  :                                                                 */
+/*                                                                            */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                           */
+/* Receives :                                                                 */
+/*  type            Name       I/O        Description                         */
+/* --------------- ----------- ---  ------------------------------------------*/
+/* long             id_envio    I    nro. envio                               */
+/* Tnomautsd        nomaut      I    Datos de la Persona a generar            */
+/* Tinomautsd       inomaut     I    Indicadores para Datos-Persona           */
+/* long             paanio_mes  I    anio_mes de la nomina a generar          */
+/* TEmpresas_nomaut emp_nomaut  I    Informacion del Cabezal                  */
+/*============================================================================*/
+int Cargar_Lin_Nom_Generacion_Aut_Sd(long id_envio,
+                                     Tnomautsd nomaut, Tinomautsd inomaut,
+                                     int paanio_mes,
+                                     TEmpresas_nomaut emp_nomaut)
+{
+  /* Declaraciones */
+  Tenvios_lineas e_l;
+  Tienvios_lineas ie_l;
+
+  Tenvios_lineas_personas e_l_p;
+  Tienvios_lineas_personas ie_l_p;
+
+  Tenvios_lineas_actividades e_l_a;
+  Tienvios_lineas_actividades ie_l_a;
+
+  Tenvios_lineas_remuneraciones e_l_r;
+  Tienvios_lineas_remuneraciones ie_l_r;
+
+  Tnomaut    parametros;
+
+  int error=FALSE;
+  char nro_doc[17];
+  char bandera_aguinaldo[2];
+  long causal_baja=0;
+  int anio_mes_ing = 0;
+  long pers_id=0;
+  int  cont_aux = 0;
+  double remu_aguinaldo = 0.00;
+           /* 34359   */
+  long   vSeguroSaludFinal = 0;
+  double vRemunCpto1 = 0.0;
+
+
+  /* Donde guardaremos la cant. de dias en subsidios para el Mes de Cargo */
+  int cant_dias_subsidiados = 0;
+  /* Variable auxiliar para llevar la AcumLaboral de LONG a CHAR*   */
+  char acumulacion_laboral[3];
+
+  int  hv_hay_prorrateos  = 0;
+  long hv_jor_prorr_ent   = 0;
+  long hv_dias_prorr_ent  = 0;
+  long hv_hs_prorr_ent    = 0;
+  
+  nro_doc[0]             = '\0';
+  bandera_aguinaldo[0]   = '\0';
+  acumulacion_laboral[0] = '\0';
+  
+  /*  SE REUTILIZA LA FUNCION Insertar_EnviosLineas                       */
+  /*  Para eso se carga a la estructura Tnomaut los campos de Tnomautsd   */
+  /*  que se utilizan en dicha función                                    */
+  strcpy(parametros.tipo_documento, nomaut.tipo_documento);
+  parametros.pais_emisor_doc = nomaut.pais_emisor_doc;
+  strcpy(parametros.clave_per, nomaut.clave_per);
+
+  /* Obtengo e inserto información referente a la PERSONA*/
+  error = Insertar_EnviosLineasPers_Sd( parametros,
+                                       &e_l_p,&ie_l_p,
+                                        nro_doc,
+                                       &pers_id);
+  if (error)
+      return error;
+
+
+  /* Calculo los Días en Subsidio para el Mes de Cargo */
+  sprintf(acumulacion_laboral,"%d",nomaut.acumulacion_laboral);
+  error = Obtener_Dias_Subsidio_Sd(   emp_nomaut,
+                                      paanio_mes,
+                                      pers_id,
+                                      acumulacion_laboral,
+                                      nomaut.fecha_inicio, inomaut.i_fecha_inicio,
+                                      nomaut.fecha_cese,   inomaut.i_fecha_cese,
+                                    & cant_dias_subsidiados );
+  if ( error ) {
+    ErrorLog ( RAUT_GENERA_CARGAR_SD , "Cargar_Lin_Nom_Generacion_Aut_Sd", SELECT_ERR,
+                          " Error en llamada Obtener_Dias_Subsidio_Sd");
+    return error;
+  }
+
+  /* Calculo los Valores Prorrateados para el Mes de Cargo */
+  error = Obtener_Prorrateos_SD(nomaut, inomaut,
+                                emp_nomaut,
+                                cant_dias_subsidiados,
+                                paanio_mes,
+                                &hv_hay_prorrateos,
+                                &hv_jor_prorr_ent,
+                                &hv_dias_prorr_ent,
+                                &hv_hs_prorr_ent);
+
+  if (error)
+      return error;
+
+  /* Obtengo e inserto información referente a la ACTIVIDAD*/
+  /* Se obtiene y se devuelve la causal_baja, si esta corresponde*/
+  error = Insertar_EnviosLineasActiv_Sd(nomaut, inomaut,
+                                        &e_l_a, &ie_l_a,
+                                        paanio_mes,
+                                        emp_nomaut,
+                                        hv_hay_prorrateos,
+                                        hv_hs_prorr_ent,
+                                        &causal_baja);
+  if (error)
+      return error;
+
+  /* Obtengo e inserto información referente a la REMUNERACION -- Concepto 1*/
+  /* SSA 29456 - Se agregan parametros porque se obtiene informacion de     */
+  /* Aguinaldo y de Presentismo */
+  error = Insertar_EnviosLineasRemun_Sd(nomaut, inomaut,
+                                        &e_l_r, &ie_l_r,
+                                        emp_nomaut,
+                                        pers_id,
+                                        cant_dias_subsidiados,
+                                        hv_hay_prorrateos,
+                                        paanio_mes,
+                                        causal_baja,
+                                        hv_jor_prorr_ent,
+                                        hv_hs_prorr_ent,
+                                        hv_dias_prorr_ent,
+                                        &remu_aguinaldo,
+                                        bandera_aguinaldo,
+                                        &vSeguroSaludFinal,    // SSa 34359
+                                        &vRemunCpto1 );        // SSA 34359
+  if (error)
+      return error;
+
+
+  /****  INSERTAR EN ENVIOS_LINEAS  ****/
+  /* se insertan 3 registros,uno por cada linea insertada */
+
+  nro_linea++;
+  error = Insertar_EnviosLineas(parametros,
+                                id_envio,
+                                &e_l, &ie_l,
+                                nro_doc,
+                                paanio_mes,
+                                e_l_p.elp_id,PERSONAL);
+  if ( error == TRUE )
+      return error;
+
+  nro_linea++;
+  error = Insertar_EnviosLineas(parametros,
+                                id_envio, &e_l,&ie_l,
+                                nro_doc,
+                                paanio_mes,
+                                e_l_a.ela_id,ACTIVIDAD);
+  if ( error == TRUE )
+      return error;
+
+  nro_linea++;
+  error = Insertar_EnviosLineas(parametros,
+                                id_envio,
+                                &e_l, &ie_l,
+                                nro_doc,
+                                paanio_mes,
+                                e_l_r.elr_id,REMUNERACION);
+  if ( error == TRUE )
+      return error;
+
+  /************************ CALCULO DEL AGUINALDO *****************************/
+  /****************************************************************************/
+  
+  /* SSA 29456 - Se elimina todo el procesamiento anterior, ya que la obtención */
+  /* del aguinaldo se encuentra resuelto previamente en la funcion              */
+  /* Insertar_EnviosLineasRemun_Sd */
+
+  if ( strcmp(bandera_aguinaldo,"A") == 0 || strcmp(bandera_aguinaldo,"E") == 0 )
+  {  /* Corresponde Aguinaldo Normal o por Egreso */
+
+    nro_decl_linea++;
+    /* Inserto información referente al AGUINALDO -- Concepto 2*/
+    error = Insertar_EnviosLineasAguin_Sd(nomaut,inomaut,
+                                          &e_l_r,&ie_l_r,
+                                          emp_nomaut,
+                                          remu_aguinaldo);
+
+    if (error == TRUE)
+        return error;
+    
+    nro_linea++;
+
+    error = Insertar_EnviosLineas(parametros,
+                                  id_envio,
+                                  &e_l, &ie_l,
+                                  nro_doc,
+                                  paanio_mes,
+                                  e_l_r.elr_id,REMUNERACION);
+
+    if ( error == TRUE )
+        return error;
+  }
+  /********************** FIN CALCULO DEL AGUINALDO ***************************/
+  /****************************************************************************/
+
+  
+
+  /********************* CALCULO DE NUEVOS CONCEPTOS **************************/
+  /****************************************************************************/
+  if ( hv_hay_prorrateos != 1 )
+  { /* NO HAY PRORRATEOS */
+    /* Tomo como valor de Jornales u Horas Prorrateadas el obtenido desde SDF*/
+    hv_jor_prorr_ent = nomaut.cant_jornales;
+    hv_hs_prorr_ent  = nomaut.horas_semanales;
+  }
+
+  /* SSA 23452 - Cambio por calculo de partidas especiales de SS ... */
+  /*      Calculo la cuota parte si el aniomes es el 12/2007 */
+  if ( emp_nomaut.anio_mes_desde == 200712)
+  {
+
+      /* ATENCION ATENCION ATENCION ATENCION ATENCION ATENCION ATENCION */
+      /* ATENCION ATENCION ATENCION ATENCION ATENCION ATENCION ATENCION */
+      /******************************************************************/
+      /*                                                                */
+      /* ESTA PARTE DEL CODIGO SOLO SE EJECUTARA CUANDO ESTEMOS         */
+      /*             GENERANDO LA NOMINA DE                             */
+      /*            D I C I E M B R E    2 0 0 7                        */
+      /*                                                                */
+      /* Esta funcion puede,                                            */
+      /*    Si en SDF hay Concepto 8 modificar el monto del mismo       */
+      /*     Si no puede generar un Concepto 8                          */
+      /*                                                                */
+      /******************************************************************/
+      /* ATENCION ATENCION ATENCION ATENCION ATENCION ATENCION ATENCION */
+      /* ATENCION ATENCION ATENCION ATENCION ATENCION ATENCION ATENCION */
+      error = Proceso_Diciembre_2007( emp_nomaut,
+                                      &nomaut, inomaut,
+                                      anio_mes_ing,
+                                      acumulacion_laboral );
+      if (error)
+          return error;
+
+      if (nomaut.cant_Nconceptos > 0)
+      {
+        printf("-----------------------------------------------------------------\n");
+        printf("-----------------------------------------------------------------\n");
+        printf("LUEGO de Proceso_Diciembre_2007\n");
+        printf("-------------------------------\n");
+
+        cont_aux = 0;
+        for(;;)
+        {
+            printf("nomaut.conceptos_irpf[%ld].concepto.......[%ld]\n",
+                    cont_aux,nomaut.conceptos_irpf[cont_aux].concepto);
+            printf("nomaut.conceptos_irpf[%ld].remuneracion...[%f]\n",
+                    cont_aux,nomaut.conceptos_irpf[cont_aux].remuneracion);
+            if (cont_aux >= nomaut.cant_Nconceptos -1 )
+            {
+                break;
+            }
+            cont_aux = cont_aux +1;
+        }
+      }
+      printf("-----------------------------------------------------------------\n");
+
+  }
+  
+  
+  /*SSA 30999*/
+    if(nomaut.vinculo_funcional == 115){
+    
+    short concepto_salario_vac = 41;
+    short concepto_licencia = 5;
+    char bandera_salario_vac[2] ;
+    double subTotal_sv = 0.00;
+    short bandera_insertar = FALSE;
+    
+    bandera_salario_vac[0] = '\0'; 
+    
+    /* Verifica y si corresponde inserta linea para concepto 41 en ENVIOS_LINEAS_REMUNERACIONES*/      
+    error = Insertar_EnviosLineasSalarioVacacional_Sd(nomaut, inomaut,
+                                             & e_l_r,
+                                             & ie_l_r,
+                                             concepto_salario_vac,
+                                             paanio_mes,
+                                             emp_nomaut,   // 34359
+                                             vSeguroSaludFinal,   // 34359
+                                             vRemunCpto1,    // 34359
+                                             & subTotal_sv,
+                                              bandera_salario_vac,
+                                             & bandera_insertar);
+    
+    if ( error )
+        return error;
+
+
+  if(bandera_insertar){
+    nro_decl_linea++;
+    nro_linea++;
+    error = Insertar_EnviosLineas(parametros,
+                                  id_envio,
+                                  &e_l, &ie_l,
+                                  nro_doc,
+                                  paanio_mes,
+                                  e_l_r.elr_id,REMUNERACION);
+   
+   if ( error == TRUE)
+        return error;
+  }  
+   
+     #ifdef _DEPURACION_FINA_
+      printf("\nBandera Salario Vacacional SD antes de Cpto 5 ------------------ [%s] ---------------------\n", bandera_salario_vac);      
+    #endif
+     
+    /* Verifico y si corresponde Inserto linea para concepto 5 en ENVIOS_LINEAS_REMUNERACIONES*/ 
+    /* El concepto 5 puede ser por licencia no gozadai, y / o  ademas proveniente del SDF  */
+    error = Insertar_EnviosLineasLicenciaNoGozada_Sd(nomaut, inomaut,
+                                             & e_l_r,
+                                             & ie_l_r,
+                                             concepto_licencia,
+                                             bandera_salario_vac,
+                                             hv_jor_prorr_ent,
+                                             hv_hs_prorr_ent,
+                                             subTotal_sv,
+                                             & bandera_insertar); 
+    
+    if ( error )
+       return error;
+       
+   
+    if(bandera_insertar){
+      nro_decl_linea++;
+      nro_linea++;  
+      error = Insertar_EnviosLineas(parametros,
+                                    id_envio,
+                                    &e_l, &ie_l,
+                                    nro_doc,
+                                    paanio_mes,
+                                    e_l_r.elr_id,REMUNERACION);
+
+
+    if ( error == TRUE )
+        return error;
+    }
+       
+    } /*Fin SSA 30999*/
+  
+
+  /* Inicializo contador */
+  cont_aux = 0;
+
+  /*SSA 30999 variable para guardar el concepto distinto de 1*/
+  short cpt_aux;
+
+  /* Proceso los Nuevos Conceptos */
+  while (cont_aux < nomaut.cant_Nconceptos  && error == FALSE )
+  {
+   
+    cpt_aux = nomaut.conceptos_irpf[cont_aux].concepto;
+    
+    /*SSA 30999 Si el Vinculo Funcional es 115 no se linsertan lineas para concepto 5 ni 41*/
+    /*          porque ya fueron evaluadas en el bloque anterior.                          */
+    /*          Para los demas vinculos funcionales si se insertan desde aqui estas lineas*/
+    if(  !( nomaut.vinculo_funcional == 115 && (cpt_aux == 5 || cpt_aux == 41) )  ){
+      nro_decl_linea++;
+      
+      error = Insertar_EnviosLineasNConceptos_SD(nomaut,inomaut,
+                                               &e_l_r,&ie_l_r,
+                                               emp_nomaut,
+                                               nomaut.conceptos_irpf[cont_aux].concepto,
+                                               nomaut.conceptos_irpf[cont_aux].remuneracion,
+                                               hv_jor_prorr_ent,
+                                               hv_hs_prorr_ent);
+   
+    if (error == TRUE)
+        return error;
+
+    nro_linea++;
+
+    error = Insertar_EnviosLineas(parametros,
+                                  id_envio,
+                                  &e_l, &ie_l,
+                                  nro_doc,
+                                  paanio_mes,
+                                  e_l_r.elr_id,REMUNERACION);
+
+
+    if ( error == TRUE )
+        return error;
+
+     }/*fin SSA 30999*/
+     
+    cont_aux = cont_aux +1;
+  }
+
+
+  /******************* FIN CALCULO DE NUEVOS CONCEPTOS ************************/
+  /****************************************************************************/
+
+return error;
+
+} /*FIN - Cargar_Lin_Nom_Generacion_Aut_Sd*/
+
+
+
+/*====================================================================*/
+/* Function     : Insertar_EnviosLineasPers_Sd                        */
+/* Purpose      :                                                     */
+/*                                                                    */
+/*                                                                    */
+/* Returns      :  TRUE = hay error , FALSE = todo bien               */
+/* Receives     :                                                     */
+/*  type                     Name      I/O  Description               */
+/* ------------------------ ---------- --- ---------------------------*/
+/* Tnomaut                   nomaut     I  info. de la nomina         */
+/* Tenvios_lineas_personas*  e_l_p     I/O info. de la linea          */
+/* Tienvios_lineas_personas* ie_l_p    I/O Indicadores                */
+/* char*                     pnro_doc   O  nro. documento en Fmto RNom*/
+/* long*                     pers_id    O  identificador de persona   */
+/*====================================================================*/
+int Insertar_EnviosLineasPers_Sd(Tnomaut nomaut,
+                                 Tenvios_lineas_personas* e_l_p,
+                                 Tienvios_lineas_personas* ie_l_p,
+                                 char* pnro_doc,
+                                 long* pers_id)
+
+{
+  char  causa[100];
+  int   error = FALSE;
+  long  pers_identificador = 0;
+  short encontrado = 0;
+  TPersonas persona;
+  TiPersonas ipersona;
+
+  /* Cargo el id de la tabla envios_lineas_personas */
+  EXEC SQL
+      SELECT (ELP_SEQ.nextval)                                                  /* ELP_ID */
+      INTO :e_l_p->elp_id
+      FROM DUAL;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog ( RAUT_GENERA_CARGAR_SD ,"Insertar_EnviosLineasPers_Sd", SELECT_ERR,
+                            " Error en select de elp_seq.nextval");
+    error = TRUE;
+    return error;
+  }
+
+  /* Se obtiene y se devuelve el Pers_Identificador y el Numero de documento */
+  /* de la tabla DOCUMENTOS_DE_PERSONAS                                      */
+  
+  /* TODO - Porqué busco el pers si ya lo tengo cargado en el struct nomaut, */
+  /*        en la funcion invocante. Hay luego que revisar esto */
+  
+  error = Buscar_Pers_Identificador(nomaut.tipo_documento,
+                                    nomaut.pais_emisor_doc,
+                                    nomaut.clave_per,
+                                    &pers_identificador,
+                                    &encontrado,
+                                    pnro_doc);
+  if (error)
+   return error;  /* Hubo error en el Acceso a B.D. */
+
+  if ( encontrado == 0)
+     return ERR_NO_DOCUMENTO;
+
+  if ( encontrado == 2)
+     return ERR_N_PERS_ID;
+
+  *pers_id = pers_identificador;
+
+  /* Obtengo Nombres, Apellidos, Fecha Nacimiento, Sexo, Nacionalidad de la tabla PERSONAS */
+
+  /* TODO - Porqué busco datos de personas otra vez? ya lo tengo cargado en el struct nomaut */
+  /*        y luego lo voy a ir a cargar a otra estructura? No convence. */
+  
+   
+  error = Buscar_Datos_Persona(pers_identificador,&persona,&ipersona,
+                               &encontrado);
+  
+  
+  if (error)
+   return error;  /* Aca Hubo error en el Acceso a B.D. */
+
+  if (encontrado == 0)
+     return ERR_NO_INFO_PERSONA;
+
+  strcpy(e_l_p->apellido_1,persona.apellido_1);                                 /* APELLIDO_1 */
+  strcpy(e_l_p->apellido_2,persona.apellido_2);                                 /* APELLIDO_2 */
+  strcpy(e_l_p->nombre_1,persona.nombre_1);                                     /* NOMBRE_1  */
+  strcpy(e_l_p->nombre_2,persona.nombre_2);                                     /* NOMBRE_2 */
+  strcpy(e_l_p->fecha_nacimiento,persona.fecha_nacimiento);                     /* FECHA_NACIMIENTO */
+  sprintf(e_l_p->sexo, "%ld", persona.sexo);                                    /* SEXO */
+  sprintf(e_l_p->nacionalidad, "%ld", persona.nacionalidad);                    /* NACIONALIDAD */
+  /* seteo de los indicadores  */
+  ie_l_p->elp_id = 0;
+  ie_l_p->apellido_1       = ipersona.iapellido_1;
+  ie_l_p->apellido_2       = ipersona.iapellido_2;
+  ie_l_p->nombre_1         = ipersona.inombre_1;
+  ie_l_p->nombre_2         = ipersona.inombre_2;
+  ie_l_p->fecha_nacimiento = ipersona.ifecha_nacimiento;
+  ie_l_p->sexo             = ipersona.isexo;
+  ie_l_p->nacionalidad     = ipersona.inacionalidad;
+
+
+  /* Inserta en envios_lineas_personas  - ins_lin_nomina.pc */
+  error = ins_env_lin_per( *e_l_p, *ie_l_p);
+  if (error)
+  {
+    sprintf(causa,"Doc[%s] TipoD[%s] Origen[%ld]",nomaut.clave_per,
+                     nomaut.tipo_documento, nomaut.pais_emisor_doc );
+    ErrorLog( RAUT_GENERA_CARGAR_SD , "Insertar_EnviosLineasPers_Sd",INSERT_ERR,causa);
+    return error;
+  }
+
+  return error;  /* Inserta en envios_lineas_personas sin errores. */
+
+} /* Fin - Insertar_EnviosLineasPers_Sd */
+
+
+
+/*====================================================================*/
+/* Function     : Insertar_EnviosLineasActiv_Sd                       */
+/* Purpose      :                                                     */
+/*                                                                    */
+/*                                                                    */
+/* Returns      :  TRUE = hay error , FALSE = todo bien               */
+/* Receives     :                                                     */
+/*   type                       Name   I/O  Description               */
+/* --------------------------  ------- --- ---------------------------*/
+/* Tnomautsd                    nomaut  I  info. de la nomina         */
+/* Tinomautsd                  inomaut  I  indicadores de valores Null*/
+/* Tenvios_lineas_actividades*   e_l_a  I  info. de la linea          */
+/* Tienvios_lineas_actividades* ie_l_a  I  Indicadores                */
+/* long                     paanio_mes  I  anio mes de generacion     */
+/* TEmpresas_nomaut         emp_nomaut  I  info. de la empresa        */
+/* int                   hay_prorrateos I  Indica si se realizo prorra*/
+/* long                hrs_prorrateadas I  horas prorrateadas         */
+/* long*               out_causal_baja  O  causal de baja             */
+/*====================================================================*/
+int Insertar_EnviosLineasActiv_Sd(Tnomautsd nomaut,Tinomautsd inomaut,
+                                  Tenvios_lineas_actividades* e_l_a,
+                                  Tienvios_lineas_actividades* ie_l_a,
+                                  int paanio_mes,
+                                  TEmpresas_nomaut emp_nomaut,
+                                  int hay_prorrateos,
+                                  long hrs_prorreadas,
+                                  long* out_causal_baja)
+{
+  int    error = FALSE;
+  short  dia_baja = 0;
+  long   tipo_remuneracion = 0;
+  char   causa[200];
+  long   causal_baja = 0;
+
+  /* Cargo el id de la tabla envios_lineas_actividades */
+  EXEC SQL SELECT (ELA_SEQ.nextval)                                             /* ELA_ID  */
+           INTO :e_l_a->ela_id
+           FROM DUAL;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog ( RAUT_GENERA_CARGAR_SD , "Insertar_EnviosLineasActiv_Sd", SELECT_ERR,
+                         " Error en select de ela_seq.nextval");
+    error = TRUE;
+    return error;
+  }
+  strcpy(e_l_a->fecha_desde,"");                                                /* FECHA_DESDE */
+  strcpy(e_l_a->fecha_hasta,"");                                                /* FECHA_HASTA */
+
+  sprintf(e_l_a->acumulacion_laboral,"%d",nomaut.acumulacion_laboral);         /* ACUMULACION LABORAL */
+
+  /*  La fecha_Ingreso se graba con formato YYYYMMDD  */
+  ConvertirFecha(nomaut.fecha_inicio, e_l_a->fecha_ingreso);                    /* FECHA_INGRESO */
+
+  if ( nomaut.tipo_remuneracion == 2 )
+  { /*  Es Jornalero */
+    strcpy(e_l_a->horas_semanales,"99");                                        /* HORAS_SEMANALES */
+  }
+  else if ( nomaut.tipo_remuneracion == 1 )
+  { /*  Es Mensual */
+      if ( hay_prorrateos == 1 )
+      {   /* Valor obtenido de prorratear las Horas */
+          sprintf(e_l_a->horas_semanales,"%ld", hrs_prorreadas);                /* HORAS_SEMANALES */
+      }
+      else
+      {   /* Valor obtenido de SDF */
+          sprintf(e_l_a->horas_semanales,"%ld", nomaut.horas_semanales);        /* HORAS_SEMANALES */
+      }
+  }
+  else
+  {
+    sprintf(causa,"IntEmp [%ld] IntCont[%ld] AMes[%ld] - Tipo Incorrecto de Remuneracion",
+                  emp_nomaut.tit_nro_int_emp,
+                  emp_nomaut.tit_nro_int_contr,
+                  emp_nomaut.anio_mes_desde);
+    ErrorLog ( RAUT_GENERA_CARGAR_SD, " Insertar_EnviosLineasActiv_Sd ", UNDEFINED_ERR,causa);
+    error = TRUE;
+    return error;
+  }
+
+  /* SSA 29672 - El Vinculo Funcional Viene por parámetro */
+  sprintf(e_l_a->vinculo_funcional,"%d",nomaut.vinculo_funcional);         /* VINCULO_FUNCIONAL   */  
+
+  strcpy(e_l_a->computos_especiales,"99");                                      /*  COMPUTOS_ESPECIALES */
+
+  /* Obtengo el Causal de Baja, o 0 si no corresponde */
+  error = Obtener_Causal_Baja (nomaut.causal_egreso, inomaut.i_causal_egreso,
+                               nomaut.fecha_cese, inomaut.i_fecha_cese,
+                               emp_nomaut.anio_mes_desde,
+                               &causal_baja);
+  if (error > 0)
+      return error;
+
+  sprintf(e_l_a->causal_baja,"%ld",causal_baja);                                /*  CAUSAL_BAJA */
+  *out_causal_baja = causal_baja;
+
+  /* Obengo el Dia de Baja, o 0 sino corresponde */
+  error = Obtener_Dia_Baja(nomaut.causal_egreso,inomaut.i_causal_egreso,
+                           nomaut.fecha_cese,inomaut.i_fecha_cese,
+                           emp_nomaut.anio_mes_desde,&dia_baja);
+  if (error)
+      return error;
+
+  sprintf(e_l_a->dia_baja,"%d",dia_baja);                                       /* DIA_BAJA */
+
+  strcpy(e_l_a->local_empresa,"");                                              /* LOCAL_EMPRESA = NULL */
+
+  sprintf(e_l_a->tipo_remuneracion,"%ld",nomaut.tipo_remuneracion);             /* TIPO_REMUNERACION */
+
+  strcpy(e_l_a->codigo_exoneracion,"9");                                        /* CODIGO_EXONERACION */
+
+  ie_l_a->ela_id=0;
+  ie_l_a->fecha_desde=-1;
+  ie_l_a->fecha_hasta=-1;
+  ie_l_a->acumulacion_laboral=0;
+  ie_l_a->fecha_ingreso=0;
+  ie_l_a->horas_semanales=0;
+  ie_l_a->vinculo_funcional=0;
+  ie_l_a->computos_especiales=0;
+  ie_l_a->causal_baja= 0;
+  ie_l_a->dia_baja= 0;
+  ie_l_a->local_empresa=-1;
+  ie_l_a->tipo_remuneracion=0;
+  ie_l_a->codigo_exoneracion=0;
+
+
+  error = ins_env_lin_act( *e_l_a, *ie_l_a);
+  if (error)
+  {
+    sprintf(causa,"Doc[%s] TipoD[%s] Origen[%ld]",
+              nomaut.clave_per,nomaut.tipo_documento, nomaut.pais_emisor_doc );
+    ErrorLog(RAUT_GENERA_CARGAR_SD,"Insertar_EnviosLineasActiv_Sd",INSERT_ERR,causa);
+    return error;
+  }
+
+  return error;  /* Inserta en envios_lineas_actividades sin errores. */
+
+} /* Fin - Insertar_EnviosLineasActiv_Sd */
+
+
+
+/*================================================================================================*/
+/* Function     : Insertar_EnviosLineasRemun_Sd                                                   */
+/* Purpose      : Inserta Linea de Remuneración correspondiente al Sueldo de la persona           */
+/*                      Se calcula la Remuneración correspondiente al Sueldo                      */
+/*                      Se obtiene el Seguro de Salud que corresponde                             */
+/*                                                                                                */
+/* Returns  : FALSE                     = Todo OK                                                 */
+/*            ERR_N_ACTIV_GAFI    (618) = Mas de una Actividad en Tabla ACTIVIDADES               */
+/*            ERR_SIN_ACTIV_GAFI  (616) = No encontré Actividad en Tabla ACTIVIDADES              */
+/*            ERR_N_SSALUD_GAFI   (619) = Mas de un SS en Tabla SEGUROS_ACTIVIDADES               */
+/*            ERR_SIN_SSALUD_GAFI (617) = No encontré SS en Tabla SEGUROS_ACTIVIDADES             */
+/*            ERR_SIN_VAR_PAGOS   (637) = No se encuentra valor BPC/SMD/HMD en t_variables_pagos  */
+/*            TRUE                      = Error Grave                                             */
+/*                                                                                                */
+/* Receives :                                                                                     */
+/*   type                                 Name         I/O            Description                 */
+/* -------------------------------  -----------------  ---  ------------------------------------- */
+/* Tnomautsd                        nomaut              I   Informacion referente a la PERSONA    */
+/* Tinomautsd                       inomaut             I   Indicadores Nulos de la persona       */
+/* Tenvios_lineas_remuneraciones*   e_l_r              I/O  Info. de la Línea de Remuneración     */
+/* Tienvios_lineas_remuneraciones*  ie_l_r             I/O  Indicadores Nulos de la linea         */
+/* TEmpresas_nomaut                 emp_nomaut          I   Informacion referente a la EMPRESA    */
+/* long                             pers_id             I   Identificador de la persona           */
+/* int                            cant_dias_subsidiados I   Cant. dias en subsidios               */
+/* int                              hay_prorrateos      I   Indica si se realizaron prorrateos    */
+/* long                             jor_prorr_ent       I   Cant. Jornales prorrateados           */
+/* long                             hs_prorr_ent        I   Cant. Horas Semanales prorrateadas    */
+/* long                             dias_prorr_ent      I   Cant. Dias prorrateados               */
+/*================================================================================================*/
+/* Historial de Modificaciones:                                                                   */
+/*                                                                                                */
+/*   SSA     Fecha      Responsable         Observaciones                                         */
+/* ------- ---------- ------------------  ------------------------------------------------------- */
+/*  XXXXX                                 Versión Inicial de la funcion                           */
+/*  26945  21/01/2011 Sergio Capretti     Se elimina calculo de SMD, éste se realiza ahora en     */
+/*                                        Obtener_Rem_Imp_Sd                                      */
+/*  34359  15/10/2021 B.B.                Devolver los valores de SS y Remuneracion, que serán    */
+/*                                        usados para el cálculo del S.V. del VF 115              */
+/*================================================================================================*/
+int Insertar_EnviosLineasRemun_Sd( Tnomautsd nomaut,Tinomautsd inomaut,
+                                   Tenvios_lineas_remuneraciones* e_l_r,
+                                   Tienvios_lineas_remuneraciones* ie_l_r,
+                                   TEmpresas_nomaut emp_nomaut,
+                                   long pers_id,
+                                   int  cant_dias_subsidiados,
+                                   int  hay_prorrateos,
+                                   int  pa_aniomes, /*nuevo*/
+                                   long causal_baja, /*nuevo*/
+                                   long jor_prorr_ent,
+                                   long hs_prorr_ent,
+                                   long dias_prorr_ent,
+                                   double* monto_aguinaldo, /*nuevo*/
+                                   char* bandera_aguinaldo, /*nuevo*/
+                                   long *    outSeguroSalud,   // 34359
+                                   double *  outRemuneracion )   // 34359
+{
+  int    error = FALSE;
+  double remuneracion = 0.00;
+  /* SSA 29456*/
+  double aguinaldo    = 0.00; 
+  double presentismo  = 0.00;
+  char  vl_flag_aguinaldo[2];
+  
+  long   seg_salud = 0;
+  char   acumulacion_laboral[3];
+  long   tipo_remuneracion = 0;
+  long   dias_tabla = 0;
+
+  acumulacion_laboral[0] = '\0';
+  vl_flag_aguinaldo[0]   = '\0';
+  tipo_remuneracion = nomaut.tipo_remuneracion;
+
+  sprintf(e_l_r->acumulacion_laboral,"%d",nomaut.acumulacion_laboral );        /* ACUMULACION_LABORAL */
+  ie_l_r->acumulacion_laboral = inomaut.i_acumulacion_laboral;                 /* INDICADOR */
+  strcpy(acumulacion_laboral, e_l_r->acumulacion_laboral);
+
+  EXEC SQL SELECT (ELR_SEQ.nextval)                                             /* ELR_ID */
+           INTO :e_l_r->elr_id
+           FROM DUAL;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog ( RAUT_GENERA_CARGAR_SD, "Insertar_EnviosLineasRemun_Sd", SELECT_ERR,
+                             " Error en select de elr_seq.nextval");
+    error = TRUE;
+    return error;
+  }
+
+  /*  Calculo la Remuneracion Imponible */
+  /* SSA 24967 agrego parametro aniomes de proceso */
+  /* SSA 26945 Elimino parametro SMD y agrego parametro de Residencia*/
+  /* SSA 30999 Se agrega el Vinculo Funcional de la nomina*/
+  error = Obtener_Rem_Imp_Sd(  nomaut.remuneracion,
+                               nomaut.tipo_remuneracion,
+                               jor_prorr_ent,
+                               nomaut.cant_jornales,
+                               hs_prorr_ent,
+                               nomaut.horas_semanales,
+                               nomaut.residencia,
+                               emp_nomaut.anio_mes_desde,
+                               nomaut.vinculo_funcional,
+                               & remuneracion);
+
+  if (error)
+      return error;
+
+  /* Cargo el valor del campo dias_trabajados dependiendo si se hicieron o no prorrateos y de si es Mensual o Jornalero  */
+  if ( hay_prorrateos == 1 )
+  { /* Se realizaron PRORRATEOS */
+    if ( tipo_remuneracion == 1 )
+    { /* MENSUAL  -- Cant. de Dias Prorrateados*/
+      dias_tabla = dias_prorr_ent;
+    }
+    else
+    { /* JORNALERO -- Cant. de Jornales Prorrateados*/
+      dias_tabla = jor_prorr_ent;
+    }
+  }
+  else
+  {   /* SSA 31831: cuando no hay prorrateos, no podemos fijar más 30 Días para los Mensuales, debido a la existencia del*/
+      /*            caso del VF 56 que deberia tener registrado 0 Días Trabajados en el SDF.                             */
+      /* Corresponde siempre tomar el valor registrado en el SDF, sin importarme el Tipo Remuneracion.                   */
+      /* Se supone que los Mensuales con VF <> 56, registran siempre 30 Días Trabajados (Cant_Jornales en el SDF).       */
+
+                    /* Este dato se traduce como los Días Trabajados que van en el Registro 5 de la Nómina */ 
+      dias_tabla = nomaut.cant_jornales;
+  }
+
+  /* SSA 29456 - Realizo el previo cómputo del aguinaldo para calcular el */
+  /* presentismo y consultar luego por el seguro de salud                 */
+  error = Computar_Aguinaldo_SD(  nomaut,
+                                  inomaut,
+                                  e_l_r, ie_l_r,
+                                  emp_nomaut,
+                                  pers_id,
+                                  pa_aniomes,
+                                  causal_baja,
+                                  remuneracion, 
+                                  &aguinaldo,
+                                  &presentismo, 
+                                  vl_flag_aguinaldo);
+
+  if (error > 0)
+    return error;
+
+  #ifdef _DEPURACION_FINA_
+    printf("\n ----------- Insertar_EnviosLineasRemun_Sd ----[%d] -------------", pa_aniomes); 
+    printf("\n Prima por Presentismo.............................[%.2f] ",presentismo);
+    printf("\n Monto Concepto 1 (Sueldo sin Sumar)...............[%.2f] ",remuneracion);
+  #endif
+  
+  /* En caso de devolver presentismo, se le suma a la remuneración imponible */
+  /* y una vez sumado, recién alli se puede calcular el SS */
+  if (presentismo > 0){
+    remuneracion = remuneracion + presentismo;
+  }
+
+  #ifdef _DEPURACION_FINA_
+    printf("\n Monto Concepto 1 (Sueldo Sumado)...............[%.2f] ",remuneracion);
+    printf("\n-------------------------------------------------------------------\n");
+  #endif
+
+      /* ------------------------------------------------------ */
+      /*  Obtengo el SEGURO de SALUD para la Persona/Actividad  */
+      /* ------------------------------------------------------ */
+  error = Obtener_Seguro_Salud_Sd(  emp_nomaut,
+                                    nomaut, inomaut,
+                                    remuneracion,
+                                    cant_dias_subsidiados,
+                                    hay_prorrateos,
+                                    jor_prorr_ent,
+                                    hs_prorr_ent,
+                                  & seg_salud );
+  if (error > 0)
+    return error;
+
+  #ifdef _DEPURACION_FINA_
+    printf("\n Seguro Salud Ajustado..........................[%ld] ",seg_salud);
+    printf("\n-------------------------------------------------------------------\n");
+  #endif
+  
+  /* Devuelvo los valores resultados */
+  *monto_aguinaldo = aguinaldo;
+  strcpy(bandera_aguinaldo, vl_flag_aguinaldo);
+  *outRemuneracion= remuneracion;   // 34359 
+  *outSeguroSalud= seg_salud;     // 34359
+  
+  strcpy(e_l_r->concepto,"1");                                                  /* CONCEPTO */
+  sprintf(e_l_r->remuneracion_imponible,"%.2f",remuneracion);                   /* REMUNERACION_IMPONIBLE  */
+  strcpy(e_l_r->categoria,"");                                                  /* CATEGORIA */
+  sprintf(e_l_r->seguro_salud,"%ld",seg_salud);                                 /* SEGURO_SALUD */
+  sprintf(e_l_r->dias_trabajados,"%ld", dias_tabla);                            /* DIAS_TRABAJADOS */
+  strcpy(e_l_r->horas_trabajadas,       "0");                                   /* HORAS_TRABAJADAS */
+  strcpy(e_l_r->asignaciones_familiares,"N");                                   /* ASIGNACIONES_FAMILIARES */
+  strcpy(e_l_r->caja_actividad,         "");                                    /* CAJA_ACTIVIDAD */
+  strcpy(e_l_r->jornal,                 "");                                    /* JORNAL */
+  strcpy(e_l_r->otros_haberes,          "");                                    /* OTROS_HABERES */
+  strcpy(e_l_r->empresa_habilitante,    "");                                    /* EMPRESA_HABILITANTE */
+
+  /* Cargo Indicadores de Nulos */
+  ie_l_r->elr_id                  =  0;
+  ie_l_r->concepto                =  0;
+  ie_l_r->remuneracion_imponible  =  0;
+  ie_l_r->categoria               = -1;
+  ie_l_r->dias_trabajados         =  0;
+  ie_l_r->horas_trabajadas        =  0;
+  ie_l_r->asignaciones_familiares =  0;
+  ie_l_r->caja_actividad          = -1;
+  ie_l_r->jornal                  = -1;
+  ie_l_r->otros_haberes           = -1;
+  ie_l_r->empresa_habilitante     = -1;
+  ie_l_r->seguro_salud            =  0;
+
+  #ifdef _DEPURACION_
+    printf("-----------------------   SUELDO   ------------------------------\n");
+  #endif
+
+  error = ins_env_lin_rem( *e_l_r, *ie_l_r);
+  if (error)
+  {
+    char causa[100];
+    sprintf(causa,"Doc[%s] TipoD[%s] Origen[%ld]",nomaut.clave_per,
+                 nomaut.tipo_documento, nomaut.pais_emisor_doc );
+    ErrorLog(RAUT_GENERA_CARGAR_SD,"Insertar_EnviosLineasRemun_Sd",INSERT_ERR, causa);
+    return error;
+  }
+
+  return error;  /* Inserta en envios_lineas_remuneraciones sin errores. */
+} /* Fin - Insertar_EnviosLineasRemun_Sd */
+
+
+
+/*============================================================================*/
+/* Function     : Insertar_EnviosLineasAguin_Sd                               */
+/* Purpose      : Inserta la tupla correspondiente al aguinaldo en            */
+/*                la tabla del Alma_Tmp.                                      */
+/*                                                                            */
+/* Returns      :  TRUE = hay error , FALSE = todo bien                       */
+/* Receives     :                                                             */
+/*  type                             Name I/O Description                     */
+/* --------------------------- ---------- --- --------------------------------*/
+/* Tnomautsd                       nomaut  I  info. de la nomina              */
+/* Tinomautsd                     inomaut  I  Indicadores valores Null        */
+/* Tenvios_lineas_remuneraciones*   e_l_r I/O info. de la linea               */
+/* Tienvios_lineas_remuneraciones* ie_l_r I/O Indicadores                     */
+/* TEmpresas_nomaut            emp_nomaut  I  info. de la empresa             */
+/* long                      anio_mes_ing  I  AnioMes fecha de ingreso        */
+/* char                 bandera_aguinaldo  I  A: Aguinaldo, E: Egreso,        */
+/*                                            N: No corresponde               */
+/*============================================================================*/
+int Insertar_EnviosLineasAguin_Sd(Tnomautsd nomaut,
+                                  Tinomautsd inomaut,
+                                  Tenvios_lineas_remuneraciones* e_l_r,
+                                  Tienvios_lineas_remuneraciones* ie_l_r,
+                                  TEmpresas_nomaut emp_nomaut,
+                                  double remu_aguinaldo)
+{
+  int     error = FALSE;
+  char    causa[100];
+
+  EXEC SQL
+      SELECT (ELR_SEQ.nextval)                                                  /* ELR_ID */
+      INTO :e_l_r->elr_id
+      FROM DUAL;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog ( RAUT_GENERA_CARGAR_SD, "Insertar_EnviosLineasAguin_Sd", SELECT_ERR,
+                       " Error en select de elr_seq.nextval");
+    error = TRUE;
+    return error;
+  }
+
+  sprintf(e_l_r->remuneracion_imponible,"%.2f",remu_aguinaldo);                 /* REMUNERACION_IMPONIBLE  */
+  strcpy(e_l_r->concepto,"2");                                                  /* CONCEPTO */
+  sprintf(e_l_r->dias_trabajados,"0");                                          /* DIAS_TRABAJADOS */
+  strcpy(e_l_r->horas_trabajadas,"0");                                          /* HORAS TRABAJADAS */
+
+  #ifdef _DEPURACION_
+    printf("-----------------   AGUINALDO   ---------------------------------\n");
+  #endif
+
+  error = ins_env_lin_rem( *e_l_r, *ie_l_r);
+  if (error)
+  {
+    sprintf(causa,"Doc[%s] TipoD[%s] Origen[%ld]",nomaut.clave_per,
+                nomaut.tipo_documento, nomaut.pais_emisor_doc );
+    ErrorLog(RAUT_GENERA_CARGAR_SD,"Insertar_EnviosLineasAguin_Sd", INSERT_ERR, causa);
+    return error;
+  }
+
+  return error;  /* Inserta en envios_lineas_remuneraciones sin errores */
+
+} /* Fin - Insertar_EnviosLineasAguin_Sd */
+
+
+/*============================================================================*/
+/* Function     : Insertar_EnviosLineasNConceptos_SD                          */
+/* Purpose      :                                                             */
+/*                                                                            */
+/* Modificaciones:   SSA 32571 - No prorratear mas Conceptos 5 y 6            */
+/*                                                                            */
+/* Returns      :  TRUE = hay error , FALSE = todo bien                       */
+/* Receives     :                                                             */
+/* type                             Name  I/O Description                     */
+/* ---------------------------- --------- --- --------------------------------*/
+/* Tnomautsd                       nomaut  I  info. de la nomina              */
+/* Tinomautsd                     inomaut  I  Indicadores valores Null        */
+/* Tenvios_lineas_remuneraciones*   e_l_r I/O info. de la linea               */
+/* Tienvios_lineas_remuneraciones* ie_l_r I/O Indicadores                     */
+/* TEmpresas_nomaut            emp_nomaut  I  info. de la empresa             */
+/* short                         concepto  I  Nro. del Nuevo Concepto         */
+/* double                      remun_tabla I  Remuneracion desde SDF          */
+/* long                      jor_prorr_ent I  Jornales Prorrateados           */
+/* long                      hs_prorr_ent  I  Horas Prorrateadas              */
+/*============================================================================*/
+int Insertar_EnviosLineasNConceptos_SD(Tnomautsd nomaut,
+                                       Tinomautsd inomaut,
+                                       Tenvios_lineas_remuneraciones* e_l_r,
+                                       Tienvios_lineas_remuneraciones* ie_l_r,
+                                       TEmpresas_nomaut emp_nomaut,
+                                       short concepto,
+                                       double remuneracion_tabla,
+                                       long jor_prorr_ent,
+                                       long hs_prorr_ent)
+{
+  int error = FALSE;
+  double rem_imponible=0;
+  char causa[200];
+
+  EXEC SQL SELECT (ELR_SEQ.nextval)                                             /* ELR_ID */
+           INTO    :e_l_r->elr_id
+           FROM DUAL;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog ( RAUT_GENERA_CARGAR_SD, "Insertar_EnviosLineasNConceptos_SD", SELECT_ERR,
+                          " Error en select de elr_seq.nextval");
+    error = TRUE;
+    return error;
+  }
+
+      /* Calculo la Remuneracion Imponible del Nuevo Concepto */
+      /* SSA 30050 - no se debe realizar prorrateo  para conceptos 41 y 43 */
+      /* SSA 32571 - No se debe realizar el prorrateo para Conceptos 5 y 6 */
+  if ( concepto == 8 || concepto == 41 || concepto == 43 || concepto == 5 || concepto == 6 )
+  {
+      /* SSA 23722 */
+      /* Concepto 8 */
+      /*    Para el Concepto 8 NO se DEBE PRORRATEAR                        */
+      /*    Por lo que ...                                                  */
+      /*        Generamos la linea con la remuneracion obtenida desde SDF   */
+      /* IDEM para Conceptos {41, 43} --> SSA 30050                         */
+      /* IDEM para Conceptos {5, 6}   --> SSA 32571                         */
+      rem_imponible = round_a(remuneracion_tabla,2);
+
+  }
+  else
+  {
+      /* Por las condiciones evaluadas, aquí sólo deberían caer los Conceptos  7 o 9 */
+      error = Obtener_Rem_Imp_NConceptos_Sd (remuneracion_tabla,
+                                             nomaut.tipo_remuneracion,
+                                             jor_prorr_ent,
+                                             nomaut.cant_jornales,
+                                             hs_prorr_ent,
+                                             nomaut.horas_semanales,
+                                             &rem_imponible);
+  }
+
+  if (error == TRUE)
+      return error;
+
+  sprintf(e_l_r->remuneracion_imponible,"%.2f",rem_imponible);                  /* REMUNERACION_IMPONIBLE */
+  sprintf(e_l_r->concepto,"%ld",concepto );                                     /* CONCEPTO */
+  sprintf(e_l_r->dias_trabajados,"0");                                          /* DIAS_TRABAJADOS */
+  strcpy(e_l_r->horas_trabajadas,"0");                                          /* HORAS TRABAJADAS */
+
+  #ifdef _DEPURACION_
+    printf("----------------   NUEVO CONCEPTO   -----------------------------\n");
+  #endif
+
+  error = ins_env_lin_rem( *e_l_r, *ie_l_r);
+  if (error)
+  {
+    sprintf(causa,"Doc[%s] TipoD[%s] Origen[%ld]",nomaut.clave_per,
+                nomaut.tipo_documento, nomaut.pais_emisor_doc );
+    ErrorLog(RAUT_GENERA_CARGAR_SD,"Insertar_EnviosLineasNConceptos_SD", INSERT_ERR, causa);
+    return error;
+  }
+
+  return error;  /* Inserta en envios_lineas_remuneraciones sin errores */
+
+} /* Fin - Insertar_EnviosLineasNConceptos_SD */
+
+
+
+/*============================================================================*/
+/* Function     : Insertar_EnviosLineasSalarioVacacional_Sd                   */
+/* Purpose      : Computamos la Licencia No Gozada y ademas se calcula  el    */
+/*                monto para el Salario Vacacional, el cual sale de la        */
+/*                licencia no gozada pasado por un coeficiente determinado    */
+/*                que sirve para aplicar los descuentos que le corresponden   */
+/*                según el caso.                                              */
+/*                Denominamos dentro de la función:                           */
+/*                  - subTotal_salario_vac = monto por licencia no gozada     */
+/*                  - salario_vacional_aux = monto por S.V., que sale del     */
+/*                                            anterior * Coeficiente del caso */
+/*                                                                            */
+/*                                                                            */
+/* Returns      :  TRUE = hay error , FALSE = todo bien                       */
+/* Receives     :                                                             */
+/* type                             Name  I/O Description                     */
+/* ---------------------------- --------- --- --------------------------------*/
+/* Tnomautsd                       nomaut  I  info. de la nomina              */
+/* Tinomautsd                     inomaut  I  Indicadores valores Null        */
+/* Tenvios_lineas_remuneraciones*   e_l_r I/O info. de la linea               */
+/* Tienvios_lineas_remuneraciones* ie_l_r I/O Indicadores                     */
+/* short                         concepto  I  Concepto para insertar la linea */
+/* int                     anio_mes_desde  I  Anno mes que se esta corriendo  */
+/*                                              el proceso                    */
+/* double             subTotal_salario_vac O  Sub-Total del Salario Vacacional*/
+/* char                bandera_salario_vac O  Tipo de Salario Vacacional que  */
+/*                                            le corresponde a la persona     */
+/*============================================================================*/
+/* Historial de Modificaciones:                                               */
+/*                                                                            */
+/*   SSA     Fecha      Responsable         Observaciones                     */
+/* ------- ---------- ------------------  ----------------------------------- */
+/*  XXXXX                                 Versión Inicial de la funcion       */
+/*  30999  18/08/2016 Felipe Palacios     Origen de la funcion                */
+/*  34359  15/10/2021 B.B.                Coeficiente variable según el caso  */
+/*============================================================================*/
+
+int Insertar_EnviosLineasSalarioVacacional_Sd(Tnomautsd nomaut,
+                                             Tinomautsd inomaut,
+                                             Tenvios_lineas_remuneraciones* e_l_r,
+                                             Tienvios_lineas_remuneraciones* ie_l_r,
+                                             short concepto,
+                                             int anio_mes_desde,
+                                             TEmpresas_nomaut argEmpNomaut,     // 34359
+                                             long     argSSPersona,              // 34359
+                                             double   argRemuneracionCpto1,     // 34359 
+                                             double * subTotal_salario_vac,
+                                             char * bandera_salario_vac,
+                                             short * bandera_insertar){
+     int error = FALSE;
+     char causa[200];
+     char bandera_sv[2] ;
+     double subTotal_sv = 0.00;
+     double salario_vacional_aux = 0.00;
+     *bandera_insertar = FALSE;
+    
+    error =  Obtener_Salario_Vacacional_SD(nomaut, inomaut,
+                                          anio_mes_desde,
+                                          argEmpNomaut,
+                                          argSSPersona,
+                                          argRemuneracionCpto1,
+                                          & subTotal_sv,
+                                          & salario_vacional_aux,
+                                          bandera_sv); 
+     if(error){
+      return error;
+     }
+     
+     * subTotal_salario_vac =  subTotal_sv;
+     strcpy(bandera_salario_vac,bandera_sv);
+     
+     #ifdef _DEPURACION_FINA_
+      printf("\nBandera Salario Vacacional SD ------------------ [%s] ---------------------\n", bandera_salario_vac);      
+    #endif
+     
+     if(salario_vacional_aux != 0){
+         EXEC SQL SELECT (ELR_SEQ.nextval)                                            /* ELR_ID */
+           INTO    :e_l_r->elr_id
+           FROM DUAL;
+
+        if ( SQLGetError() != SQL_OK )
+        {
+          ErrorLog ( RAUT_GENERA_CARGAR_SD, "Insertar_EnviosLineasSalarioVacacional_Sd", SELECT_ERR,
+                                " Error en select de elr_seq.nextval");
+          error = TRUE;
+          return error;
+        }
+        
+        salario_vacional_aux = round_a(salario_vacional_aux,2);
+        
+        sprintf(e_l_r->remuneracion_imponible,"%.2f",salario_vacional_aux);           /* REMUNERACION_IMPONIBLE */
+        sprintf(e_l_r->concepto,"%ld", concepto );                                     /* CONCEPTO */
+        sprintf(e_l_r->dias_trabajados,"0");                                          /* DIAS_TRABAJADOS */
+        strcpy(e_l_r->horas_trabajadas,"0");                                          /* HORAS TRABAJADAS */
+      
+        #ifdef _DEPURACION_
+          printf("----------------   CONCEPTO 41  -----------------------------\n");
+        #endif
+      
+        error = ins_env_lin_rem( *e_l_r, *ie_l_r);
+        if (error)
+        {
+          sprintf(causa,"Doc[%s] TipoD[%s] Origen[%ld]",nomaut.clave_per,
+                      nomaut.tipo_documento, nomaut.pais_emisor_doc );
+          ErrorLog(RAUT_GENERA_CARGAR_SD,"Insertar_EnviosLineasSalarioVacacional_Sd", INSERT_ERR, causa);
+          return error;
+        }
+        *bandera_insertar = TRUE;
+        return error;  /* Inserta en envios_lineas_remuneraciones sin errores */        
+     }   
+     
+     return error;  
+    
+}
+
+/*============================================================================*/
+/* Function     : Insertar_EnviosLineasLicenciaNoGozada_Sd                    */
+/* Purpose      : Computamos la Licencia No Gozada e Insertamos la Linea en   */
+/*                ENVIOS_LINEAS_REMUNERACIONES                                */
+/*                Notar que la liencia No Gozada va en un concepto 5, donde   */
+/*                ademas podemos tener un concepto 5 proveniente desde el SDF,*/
+/*                caso en el cual se debe sumar a la licencia no gozada.      */
+/*                En PRINCIPIO, toda esta logica solo aplica para el Vf 115   */
+/*                                                                            */
+/*                                                                            */
+/* Returns      :  TRUE = hay error , FALSE = todo bien                       */
+/* Receives     :                                                             */
+/* type                             Name  I/O Description                     */
+/* ---------------------------- --------- --- --------------------------------*/
+/* Tnomautsd                       nomaut  I  info. de la nomina              */
+/* Tinomautsd                     inomaut  I  Indicadores valores Null        */
+/* Tenvios_lineas_remuneraciones*   e_l_r I/O info. de la linea               */
+/* Tienvios_lineas_remuneraciones* ie_l_r I/O Indicadores                     */
+/* short                         concepto  I  Nro. del Nuevo Concepto         */
+/* double                      remun_tabla I  Remuneracion desde SDF          */
+/* long                      jor_prorr_ent I  Jornales Prorrateados           */
+/* long                      hs_prorr_ent  I  Horas Prorrateadas              */
+/* double             subtotal_salario_vac I  SubTotal del Salario Vacacional */
+/*============================================================================*/
+/* Historial de Modificaciones:                                               */
+/*                                                                            */
+/*   SSA     Fecha      Responsable         Observaciones                     */
+/* ------- ---------- ------------------  ----------------------------------- */
+/*  XXXXX                                 Versión Inicial de la funcion       */
+/*  30999  18/08/2016 Felipe Palacios     Origen de la funcion                */
+/*============================================================================*/
+
+int Insertar_EnviosLineasLicenciaNoGozada_Sd(Tnomautsd nomaut,
+                                             Tinomautsd inomaut,
+                                             Tenvios_lineas_remuneraciones* e_l_r,
+                                             Tienvios_lineas_remuneraciones* ie_l_r,
+                                             short concepto,
+                                             char * bandera_salario_vac,
+                                             long jor_prorr_ent,
+                                             long hs_prorr_ent,
+                                             double subtotal_salario_vac,
+                                             short * bandera_insertar){
+    int error = FALSE;
+    char causa[200];
+    double rem_licencia_NoGozada = 0.00;
+     * bandera_insertar = FALSE;
+    
+    causa[0] = '\0';
+    
+    error =  Computar_Licencia_No_Gozada(nomaut, inomaut,
+                                          bandera_salario_vac,
+                                         jor_prorr_ent,
+                                         hs_prorr_ent,
+                                         subtotal_salario_vac, 
+                                         & rem_licencia_NoGozada
+                                         );
+   if(error){
+    return  error;
+   }
+   
+   
+    #ifdef _DEPURACION_FINA_
+    printf("\n ----------- Insertar_EnviosLineasLicenciaNoGozada_Sd -----------------"); 
+    printf("\n Tipo Salario vacacional (E, A, N)....................[%s] ", bandera_salario_vac);
+    printf("\n Subtotal Salario vacacional.............................[%.2f] ",subtotal_salario_vac);
+    printf("\n Remuneracion Concepto 5.............................[%.2f] ",rem_licencia_NoGozada);
+    printf("\n-------------------------------------------------------------------\n");
+  #endif
+   
+   if(rem_licencia_NoGozada != 0){
+       EXEC SQL SELECT (ELR_SEQ.nextval)                                            /* ELR_ID */
+           INTO    :e_l_r->elr_id
+           FROM DUAL;
+
+        if ( SQLGetError() != SQL_OK )
+        {
+          ErrorLog ( RAUT_GENERA_CARGAR_SD, "Insertar_EnviosLineasLicenciaNoGozada_Sd", SELECT_ERR,
+                                " Error en select de elr_seq.nextval");
+          error = TRUE;
+          return error;
+        }
+        
+        rem_licencia_NoGozada = round_a(rem_licencia_NoGozada,2);
+        
+        sprintf(e_l_r->remuneracion_imponible,"%.2f",rem_licencia_NoGozada);           /* REMUNERACION_IMPONIBLE */
+        sprintf(e_l_r->concepto,"%ld", concepto );                                     /* CONCEPTO */
+        sprintf(e_l_r->dias_trabajados,"0");                                          /* DIAS_TRABAJADOS */
+        strcpy(e_l_r->horas_trabajadas,"0");                                          /* HORAS TRABAJADAS */
+      
+        #ifdef _DEPURACION_
+          printf("----------------   CONCEPTO 5  -----------------------------\n");
+        #endif
+      
+        error = ins_env_lin_rem( *e_l_r, *ie_l_r);
+        if (error)
+        {
+          sprintf(causa,"Doc[%s] TipoD[%s] Origen[%ld]",nomaut.clave_per,
+                      nomaut.tipo_documento, nomaut.pais_emisor_doc );
+          ErrorLog(RAUT_GENERA_CARGAR_SD,"Insertar_EnviosLineasLicenciaNoGozada_Sd", INSERT_ERR, causa);
+          return error;
+        }
+        
+        * bandera_insertar = TRUE;
+      
+        /* Inserta en envios_lineas_remuneraciones sin errores */  
+   }
+   return error;
+    
+}
+
+/*=====================================================================================*/
+/* Function     : Computar_Licencia_No_Gozada                                          */
+/* Purpose      : Pregunta si corresponde Licencia No Gozada y en caso de corresponder */
+/*                se le asigna el SubTotal del Salario Vacacional ya calculado         */
+/*                Además busca la existencia de Concepto 5 en SDF para considerar  su  */
+/*                remuneracion y agregarla a la Licencia No Gozada calculada           */
+/*                                                                                     */
+/*                                                                                     */
+/* Returns      :  TRUE = hay error , FALSE = todo bien                                */
+/* Receives     :                                                                      */
+/* type                             Name  I/O Description                              */
+/* ---------------------------- --------- --- -----------------------------------------*/
+/* Tnomautsd                       nomaut  I  info. de la nomina                       */
+/* Tinomautsd                     inomaut  I  Indicadores valores Null                 */
+/* char                bandera_salario_vac I  tipo de Salario Vacacional A,E,N         */
+/* long                      jor_prorr_ent I  Jornales Prorrateados                    */
+/* long                      hs_prorr_ent  I  Horas Prorrateadas                       */
+/* double             subtotal_salario_vac I  Valor del Subtotal del Salario Vacacional*/
+/* double               rmun_lic_no_gozada O  Remuneracion de la Licencia No Gozada    */
+/*=====================================================================================*/
+/* Historial de Modificaciones:                                                        */
+/*                                                                                     */
+/*   SSA     Fecha      Responsable         Observaciones                              */
+/* ------- ---------- ------------------  ---------------------------------------------*/
+/*  XXXXX                                 Versión Inicial de la funcion                */
+/*  30999  18/08/2016 Felipe Palacios     Origen de la funcion    */
+/*  32571  28/09/2018 B.B.                No se prorratea mas el Concepto 5 que pro-   */
+/*                                        viene desde el SDF.                          */ 
+/*=====================================================================================*/
+
+int Computar_Licencia_No_Gozada(Tnomautsd nomaut,
+                                Tinomautsd inomaut,
+                                char * bandera_salario_vac,
+                                long jor_prorr_ent,
+                                long hs_prorr_ent,
+                                double subtotal_salario_vac, 
+                                double* rmun_lic_no_gozada /* OUT */
+                                )
+{
+     int   error = FALSE;
+     double lic_no_gozada = 0.00;
+     double rmun_cpt5 = 0.00;
+          
+     int cantNConceptos = nomaut.cant_Nconceptos;
+     
+     /*SSA 30999 Pregunto si corresponde Licencia No Gozada*/
+     
+     if(strcmp(bandera_salario_vac,"E") == 0){
+    	  lic_no_gozada = subtotal_salario_vac;	
+     }
+     
+          
+     long i=0;
+
+	   /*Busco si existe un Concepto 5 en SDF para considerar su remuneracion */
+           /*y tenerla en cuenta en la Licencia No Gozada a calcular              */
+     
+     for(i=0; i < cantNConceptos ; i++){
+          if(  nomaut.conceptos_irpf[i].concepto == 5  ){
+             
+                   /*  Por SSA 32571 ==> no se prorratea más el Concepto 5   */
+                   /*  Asignamos directamente la remuneración del SDF        */
+
+             rmun_cpt5= nomaut.conceptos_irpf[i].remuneracion;
+ 
+              
+              break;
+          }
+     }
+     
+   lic_no_gozada = lic_no_gozada + rmun_cpt5;
+    * rmun_lic_no_gozada =  lic_no_gozada;
+       
+     return error;   
+}
+
+
+
+
+
+/*============================================================================*/
+/* Function     : Computar_Aguinaldo_SD                                       */
+/* Purpose      : Realiza el cálculo de Aguinaldo, de presentismo y devuelve  */
+/*                la bandera que le corresponde (A Aguinaldo, E por egreso o  */
+/*                N No corresponde Aguinaldo)                                 */
+/*                                                                            */
+/* Returns      :  TRUE = hay error , FALSE = todo bien                       */
+/* Receives     :                                                             */
+/*  type                             Name    I/O   Description                */
+/* ----------------------------  ----------- --- -----------------------------*/
+/*  Tnomautsd                      nomaut     I  Datos de la persona          */
+/*  Tinomautsd                     inomaut    I  Indicadores de la persona    */
+/*  Tenvios_lineas_remuneraciones  e_l_r      I  Info de lineas REMUNERACIONES*/
+/*  Tienvios_lineas_remuneraciones ie_l_r     I  Ind. de lienas REMUNERACIONES*/
+/*  TEmpresas_nomaut               emp_nomaut I  Datos de la EMPRESA          */
+/*  int                            aniomes    I  Mes de proceso               */
+/*  long                          causal_baja I  Causal de baja de ELA        */
+/*  double                       monto_sueldo I  Monto Concepto 1 de ELR      */
+/*  double*                   monto_aguinaldo O  Monto de aguinaldo Calculado */
+/*  double*                 monto_presentismo O  Monto Presentismo Calculado  */
+/*  char*                   bandera_aguinaldo O  Bandera indica Aguinaldo     */
+/*                                                                            */
+/*============================================================================*/
+int Computar_Aguinaldo_SD(Tnomautsd nomaut,
+                          Tinomautsd inomaut,
+                          Tenvios_lineas_remuneraciones* e_l_r,
+                          Tienvios_lineas_remuneraciones* ie_l_r,
+                          TEmpresas_nomaut emp_nomaut,
+                          long pers_id,
+                          int aniomes,
+                          long causal_baja,
+                          double monto_sueldo, 
+                          double* monto_aguinaldo,   /* OUT */
+                          double* monto_presentismo, /* OUT */
+                          char* bandera_aguinaldo)   /* OUT */
+{
+  int   error = FALSE;
+  long  vl_causal_baja = 0; 
+  int   vl_am_ing = 0;
+  int   vl_anio_mes = 0;
+  char  vl_flag_aguinaldo[2];
+  double  vl_monto_aguinaldo;
+  double  vl_monto_cpto_1;
+  double  vl_prima_presentismo;
+  
+  vl_prima_presentismo= 0.00;
+  vl_monto_aguinaldo  = 0.00;
+  vl_monto_cpto_1     = monto_sueldo;
+  vl_causal_baja      = causal_baja;  
+  vl_anio_mes         = aniomes;
+
+  vl_flag_aguinaldo[0]= '\0';  
+
+  /* Busco si estamos en condicion de procesar Aguinaldo */
+  error = Corresponde_Aguinaldo(emp_nomaut.anio_mes_desde,
+                                vl_causal_baja,
+                                nomaut.vinculo_funcional,   /* Ssa 34811  */
+                                nomaut.fecha_inicio,
+                                &vl_am_ing,         /* OUT Fto YYYYMM de Fecha_inicio */
+                                vl_flag_aguinaldo); /* OUT Valores A, E o N */
+
+  if ( error == TRUE )
+    return error;
+  
+  if ( strcmp(vl_flag_aguinaldo,"A") == 0 || strcmp(vl_flag_aguinaldo,"E") == 0 ) {  
+    /* Corresponde Aguinaldo Normal o por Egreso */
+    /* Realizo el cálculo del aguinaldo */
+    if (ie_l_r->acumulacion_laboral != -1) {
+      error = Obtener_Aguinaldo_Sd(nomaut, inomaut,
+                                   emp_nomaut, 
+                                   vl_am_ing,
+                                   vl_flag_aguinaldo,
+                                   &vl_monto_aguinaldo,
+                                   e_l_r->acumulacion_laboral);
+    } else {
+      error = Obtener_Aguinaldo_Sd(nomaut, inomaut,
+                                   emp_nomaut,
+                                   vl_am_ing,
+                                   vl_flag_aguinaldo,
+                                   &vl_monto_aguinaldo,
+                                   "1");
+    }
+                               
+    if (error == TRUE)
+      return error;
+     
+     /*SSA 30999(vf115) - SSA31831(vf56)*/ 
+    if ((nomaut.vinculo_funcional != 115) && (nomaut.vinculo_funcional != 56)) {
+        
+      /* Ya tengo el cálculo del aguinaldo, con eso voy a calcular el presentismo si corresponde */
+      error = ObtenerPresentismo_SD( emp_nomaut,
+                                      pers_id,
+                                      nomaut.acumulacion_laboral,
+                                      vl_anio_mes,
+                                      vl_monto_cpto_1, 
+                                      vl_monto_aguinaldo, 
+                                      vl_flag_aguinaldo,
+                                      &vl_prima_presentismo);
+  
+        if (error)
+            return error;   
+    
+       /* SSA 30949 Le agrego el presentismo al aguinaldo para el mes de egreso */
+      if ( strcmp( vl_flag_aguinaldo, "E") == 0 ){
+      	vl_monto_aguinaldo = vl_monto_aguinaldo + (vl_prima_presentismo / 12);    
+      }
+    
+    }/*Fin SSA 30999 y 31831: no aplica el presentismo para estos vínculos*/
+    
+  
+  } /* Fin cálculo de aguinaldo y presentismo */
+
+  #ifdef _DEPURACION_FINA_
+    printf("\n ----------- Computar_Aguinaldo_SD ----[%d] -------------", vl_anio_mes); 
+    printf("\n Tipo Aguinaldo (E, A, N)....................[%s] ",vl_flag_aguinaldo);
+    printf("\n Monto Aguinaldo.............................[%.2f] ",vl_monto_aguinaldo);
+    printf("\n Prima por Presentismo.......................[%.2f] ",vl_prima_presentismo);
+    printf("\n Monto Concepto 1 (Sueldo)...................[%.2f] ",vl_monto_cpto_1);
+    printf("\n-------------------------------------------------------------------\n");
+  #endif
+
+  /* Cargo los Montos de aguinaldo y de presentismo */
+  /* Si todo bien, también cargamos la variable bandera_aguinaldo */
+  strcpy(bandera_aguinaldo, vl_flag_aguinaldo);
+  *monto_presentismo = vl_prima_presentismo;
+  *monto_aguinaldo = vl_monto_aguinaldo; 
+  
+  return error;
+} /* Fin Computar_Aguinaldo_SD */

@@ -1,0 +1,1017 @@
+/**********************************************************************/
+/*------------------- General Information ----------------------------*/
+/*                                                                    */
+/* Source File Name :                                                 */
+/* Project      : BPS                                                 */
+/* Module       : rnom_nomaut.pc                                      */
+/* Release      : 1.0                                                 */
+/* Author       : Bruno Bongiovanni, Alex Klemenco                    */
+/* Date         : Martes 2 de enero de 2000                           */
+/* Purpose      :                                                     */
+/*                                                                    */
+/* ------------------ Technical Information ------------------------- */
+/*                                                                    */
+/* PreCompiler      : Pro*C/C++: Release 2.2.4.0.0                    */
+/* Compiler         :                                                 */
+/*                                                                    */
+/* ------------------------ Contents -------------------------------- */
+/*                                                                    */
+/* ------------------------ History --------------------------------- */
+/*                                                                    */
+/* History of changes   : (SSAs)                                      */
+/*                                                                    */
+/*    Date    Author                  Description                     */
+/*  --------  --------------------    ------------------------------- */
+/*            Bruno Bongiovanni                                       */
+/*            Carla Facal             SSA 9191,9249                   */
+/*                                                                    */
+/*  14/06/2002 B.B.                   SSA 11145                       */
+/*  05/07/2002 B.B.                   SSA 11920                       */
+/**********************************************************************/
+#include <stdio.h>
+#include <string.h>
+#include "bps_proc.h"
+#include "rnom_nomaut.h"
+
+char fecha_global_proceso[LEN_FECHA+3];
+
+void Inicializo_vector(TErrores vector_errores[]);
+void Informe_final(TErrores vector_errores[], long, long, char *);
+
+
+int main (int argc, char * argv[])
+{
+  int error= FALSE;
+  long Empna_IdDesde = 0, Empna_IdHasta = 0, AnioMesDesde = 0;
+  
+  fecha_global_proceso[0] = '\0';
+
+ error= Control_Parametros_Pgma(argc-1, argv, &AnioMesDesde,
+                                &Empna_IdDesde, &Empna_IdHasta);
+ if ( error )
+    return error;
+  /*  El programa no Arranca si no recibe los parametros obligatorios */
+
+ OracleConect("","");
+ SQLIgnoreErrors();
+
+ error = Fecha_Hora_Hoy(fecha_global_proceso);
+ if (error == TRUE) {
+    msg_err_salida();
+    return error;
+ }
+
+
+ error= Procesar_Original(AnioMesDesde, Empna_IdDesde, Empna_IdHasta);
+ if ( error )
+    return error;
+
+/*
+ error= Procesar_Rectif(AnioMesDesde, Empna_IdDesde, Empna_IdHasta);
+ if ( error )
+    return error;*/
+
+
+ error= Control_Finalizacion_Ok(AnioMesDesde, Empna_IdDesde, Empna_IdHasta);
+ return error;
+
+
+}
+
+/*FIN - main*/
+
+
+/*==================================================================*/
+/* Function : Procesar_Original                                     */
+/* Purpose  : Procesa las nóminas originales (tuplas con            */
+/*            secuencia = 0)                                        */
+/*                                                                  */
+/* Returns  : TRUE:  Error en el proceso.                           */
+/*            FALSE: Todo bien                                      */
+/* Receives :                                                       */
+/*  type     Name            I/O     Description                    */
+/* -------  ---------------  ---   ---------------------------------*/
+/* long     AnioMesDesde      I                                     */
+/* long     Empna_Id_Desde    I                                     */
+/* long     Empna_IdHasta     I                                     */
+/*==================================================================*/
+
+int Procesar_Original(long AnioMesDesde,
+                      long Empna_IdDesde,
+                      long Empna_IdHasta)
+{
+  int error= FALSE;
+  int esta_justif = 0, estado_rect = 0;
+  TEmpresas_nomaut emp_nomaut;
+  TiEmpresas_nomaut i_emp_nomaut;
+  long cant_mig=0,cant_a_mig=0;
+  short error_mig=0;
+  long  v_id_envio=0, aniomes_error=0;
+  TErrores vector_errores[MAX_ERRORES];
+  char estado[2];
+  int  orden_validacion = ORDEN_NORMAL;
+
+  estado[0] = '\0';
+
+  printf("\n\n\n\n");
+  printf("-----------------------------------------------------------------\n");
+  printf("COMIENZO PROCESO GENERACION NOMINAS ORIGINALES                   \n");
+  printf("-----------------------------------------------------------------\n");
+
+  /*Se crea el cursor para los reg. de empresas_nominas_automaticas con
+     estado_migracion en 'S', origen = 'O', Secuencia = 0  */
+  EXEC SQL DECLARE c_emp_nomaut CURSOR FOR
+    SELECT
+          empna_id,
+          tit_cod_caja,
+          tit_nro_int_emp,
+          tit_nro_int_contr,
+          sec_cod_caja,
+          sec_nro_int_emp,
+          sec_nro_int_contr,
+          nro_obra,
+          anio_mes_desde,
+          anio_mes_hasta,
+          secuencia,
+          origen_migracion,
+          tipo_contribuyente,
+          TO_CHAR(fecha_migracion,'YYYYMMDD'),
+          usuario_solicitud,
+          agemi_numero,
+          correlativo_nomaut,
+          to_char(fecha_presentacion,'YYYYMMDD')
+    FROM empresas_nomaut
+    WHERE empna_id >= :Empna_IdDesde
+      AND empna_id <= :Empna_IdHasta
+      AND anio_mes_desde = :AnioMesDesde
+      AND estado = 'S'
+      AND (origen_migracion = 'O' OR origen_migracion = 'D')
+      AND secuencia = 0
+      AND id_envio IS NULL
+    ORDER BY tit_cod_caja, tit_nro_int_emp, tit_nro_int_contr,
+             anio_mes_desde, anio_mes_hasta, secuencia;
+
+  EXEC SQL OPEN c_emp_nomaut;
+  if ( SQLGetError() != SQL_OK )
+  {
+    ErrorLog ( "rnom_nomaut", "Procesar_Original", OPEN_ERR,
+               "Error abriendo el cursor para EMPRESAS_NOMAUT");
+    error = TRUE;
+    msg_err_salida();
+    return error;
+  }
+
+  Inicializo_vector(vector_errores);
+  error= Insertar_cod_error(vector_errores);
+  if (error == TRUE)
+  {
+    msg_err_salida();
+    return error;
+  }
+
+  for(;;) /*Para cada empresa a generar...*/
+  {
+     emp_nomaut.nro_obra[0]='\0';
+     emp_nomaut.origen_migracion[0]='\0';
+     emp_nomaut.fecha_migracion[0]='\0';
+     emp_nomaut.usuario_solicitud[0]='\0';
+     emp_nomaut.fecha_presentacion[0]='\0';
+    EXEC SQL
+        FETCH c_emp_nomaut
+        INTO :emp_nomaut:i_emp_nomaut;
+
+    if ( SQLGetError() < 0 )
+    {
+      ErrorLog ( "rnom_nomaut", " Procesar_Original ", FETCH_ERR,
+                  " Error haciendo fetch en c_emp_nomaut " );
+      error = TRUE;
+      msg_err_salida();
+      return error;
+    }
+
+    if ( SQLGetError() == NOT_FOUND )
+        break;
+
+    PoneNull(emp_nomaut.nro_obra, 14);
+    PoneNull(emp_nomaut.origen_migracion,1);
+    PoneNull(emp_nomaut.fecha_migracion,LEN_FECHA);
+    PoneNull(emp_nomaut.fecha_presentacion,LEN_FECHA);
+    PoneNull(emp_nomaut.usuario_solicitud,24);
+
+    printf("GENERANDO EMPRESA: empna_id [%d]\n", emp_nomaut.empna_id );
+
+    error = 0;
+
+    error= Generar_Nomina_Aportacion(  emp_nomaut,
+                                      &v_id_envio,
+                                      &esta_justif,
+                                      &estado_rect,
+                                      &aniomes_error);
+
+    if (error == TRUE)
+    {
+        msg_err_salida();
+        return error;
+    }
+
+    if (error >= COD_ERR_INICIAL)
+    {
+      /*  Sumar el error en el elemento asociado al mismo */
+      vector_errores[error - COD_ERR_INICIAL].cant_errores += 1;
+      error_mig= error;
+
+      EXEC SQL ROLLBACK;
+      error= SQLGetError();
+      if (error != SQL_OK)
+      {
+          MostrarSQLError();
+          ErrorLog("rnom_nomaut","Procesar_Original",ROLLBACK_ERR,"Error en ROLLBACK");
+          msg_err_salida();
+          return TRUE;
+      }
+
+      /* Se inserta el error en errores_empresas_nomaut */
+      error= insertar_linea_error(emp_nomaut.empna_id, aniomes_error, error_mig );
+      if (error == TRUE)
+      {
+          msg_err_salida();
+          return error;
+      }
+      strcpy(estado, "R");
+      error = Update_Emp_Nom(estado, v_id_envio, orden_validacion, emp_nomaut.empna_id);
+      if (error == TRUE)
+      {
+          msg_err_salida();
+          return error;
+      }
+
+      if ( (error= efectuar_commit("rnom_nomaut", "Procesar_Original",
+                          "Commit para insertar Error en Original")) == TRUE)
+          return error;
+    }
+    else
+    {
+      /* SI ESTA_TODO_EL_PERIODO_JUSTIFICADO (solo se da para rural)
+      ==>
+      No se incrementa cant_mig
+      hacer el UPDATE con Estado = 'Z' */
+
+      if ( esta_justif == TRUE)
+      {
+          strcpy(estado, "Z");
+      }
+      else
+      {
+         cant_mig++;
+         strcpy(estado, "G");
+      }
+      error = Update_Emp_Nom(estado, v_id_envio, orden_validacion, emp_nomaut.empna_id);
+      if (error == TRUE)
+      {
+          msg_err_salida();
+          return error;
+      }
+      if ( (error= efectuar_commit("rnom_nomaut", "Procesar_Original",
+                         "Commit update en Original")) == TRUE)
+          return error;
+    } /* if (error >= COD_ERR_INICIAL) */
+
+    #ifdef DEPURACION
+     printf("UPDATE EMPNA_ID [%d]\n",emp_nomaut.empna_id);
+    #endif
+
+    cant_a_mig++;
+
+  } /* for */
+
+  EXEC SQL CLOSE c_emp_nomaut;
+  Informe_final(vector_errores, cant_mig, cant_a_mig, "NOMINAS ORIGINALES");
+
+ return error;
+
+}/*FIN - Procesar_Original*/
+
+/*==================================================================*/
+/* Function : Procesar_Rectif                                       */
+/* Purpose  : Procesa las rectificativas (tuplas con secuencia > 0) */
+/*                                                                  */
+/* Returns  : TRUE:  Error en el proceso.                           */
+/*            FALSE: Todo bien                                      */
+/* Receives :                                                       */
+/*  type    Name           I/O     Description                      */
+/* ------  --------------  ---  ------------------------------------*/
+/* long    AnioMesDesde     I                                       */
+/* long    Empna_Id_Desde   I                                       */
+/* long    Empna_IdHasta    I                                       */
+/*==================================================================*/
+
+int Procesar_Rectif(long AnioMesDesde,
+                    long Empna_IdDesde,
+                    long Empna_IdHasta)
+{
+  int error= FALSE;
+  int esta_justif = 0, estado_rect = 0;
+  TEmpresas_nomaut emp_nomaut;
+  TiEmpresas_nomaut i_emp_nomaut;
+  long cant_mig=0,cant_a_mig=0;
+  long orden_validacion=0;
+  short error_mig=0;
+  long  v_id_envio=0, aniomes_error=0;
+  TErrores vector_errores[MAX_ERRORES];
+  char causa_err[100];
+  char estado[2];
+
+  causa_err[0] = '\0';
+  estado[0] = '\0';
+
+printf("\n\n\n\n");
+printf("-----------------------------------------------------------------\n");
+printf("COMIENZO PROCESO GENERACION RECTIFICATIVAS -                     \n");
+printf("-----------------------------------------------------------------\n");
+
+/*Se crea el cursor para los reg. de empresas_nominas_automaticas con
+   estado_migracion en 'S', origen = 'O' o 'D', Secuencia > 0  */
+EXEC SQL DECLARE c_rec_nomaut CURSOR FOR
+  SELECT
+      empna_id,
+      tit_cod_caja,
+      tit_nro_int_emp,
+      tit_nro_int_contr,
+      sec_cod_caja,
+      sec_nro_int_emp,
+      sec_nro_int_contr,
+      nro_obra,
+      anio_mes_desde,
+      anio_mes_hasta,
+      secuencia,
+      origen_migracion,
+      tipo_contribuyente,
+      TO_CHAR(fecha_migracion,'YYYYMMDD'),
+      usuario_solicitud,
+      agemi_numero,
+      correlativo_nomaut,
+      TO_CHAR(fecha_presentacion,'YYYYMMDD')
+  FROM empresas_nomaut
+  WHERE empna_id >= :Empna_IdDesde           AND
+          empna_id <= :Empna_IdHasta           AND
+          anio_mes_desde = :AnioMesDesde       AND
+          estado = 'S'                         AND
+          (origen_migracion = 'O' OR
+          origen_migracion = 'D')              AND
+          secuencia > 0                        AND
+          id_envio IS NULL
+      ORDER BY tit_cod_caja,tit_nro_int_emp,tit_nro_int_contr,anio_mes_desde,
+         anio_mes_hasta,secuencia;
+
+  EXEC SQL OPEN c_rec_nomaut;
+  if ( SQLGetError() != SQL_OK )
+  {
+  ErrorLog ( "rnom_nomaut", "Procesar_rectif", OPEN_ERR,
+       "Error -abriendo el cursor para EMPRESAS_NOMAUT");
+  error = TRUE;
+  msg_err_salida();
+  return error;
+  }
+
+Inicializo_vector(vector_errores);
+error= Insertar_cod_error(vector_errores);
+if (error == TRUE)
+{
+   msg_err_salida();
+   return error;
+}
+
+for(;;) /*Para cada empresa a rectificar...*/
+{
+
+  emp_nomaut.nro_obra[0]='\0';
+  emp_nomaut.origen_migracion[0]='\0';
+  emp_nomaut.fecha_migracion[0]='\0';
+  emp_nomaut.usuario_solicitud[0]='\0';
+  emp_nomaut.fecha_presentacion[0]='\0';
+  EXEC SQL FETCH c_rec_nomaut INTO :emp_nomaut:i_emp_nomaut;
+
+  if ( SQLGetError() < 0 ) {
+  ErrorLog ( "rnom_nomaut", " Procesar_rectif ", FETCH_ERR,
+      " Error haciendo fetch en c_rec_nomaut " );
+  error = TRUE;
+        msg_err_salida();
+  return error;
+  }
+
+  if ( SQLGetError() == NOT_FOUND )
+     break;
+
+  if ( i_emp_nomaut.i_fecha_migracion == -1 )
+  {
+    ErrorLog ( "rnom_nomaut", " Procesar_rectif ", UNDEFINED_ERR,
+               " Error, fecha_migracion nula " );
+    error = TRUE;
+    msg_err_salida();
+    return error;
+  }
+
+
+  PoneNull(emp_nomaut.nro_obra,14);
+  PoneNull(emp_nomaut.origen_migracion,1);
+  PoneNull(emp_nomaut.fecha_migracion,LEN_FECHA);
+  PoneNull(emp_nomaut.fecha_presentacion,LEN_FECHA);
+  PoneNull(emp_nomaut.usuario_solicitud,24);
+
+printf("GENERANDO RECTIFICATIVA - EMPRESA: empna_id [%d]\n", emp_nomaut.empna_id );
+
+  error = 0;
+  error= Generar_Nomina_Aportacion(emp_nomaut, &v_id_envio,
+                               &esta_justif, &estado_rect, &aniomes_error);
+  if (error == TRUE)
+  {
+    msg_err_salida();
+    return error;
+  }
+
+
+  if (error >= COD_ERR_INICIAL)
+  {
+   /*  Sumar el error en el elemento asociado al mismo */
+   vector_errores[error - COD_ERR_INICIAL].cant_errores += 1;
+
+   error_mig= error;
+   EXEC SQL ROLLBACK;
+   error= SQLGetError();
+   if (error != SQL_OK)
+   {
+    MostrarSQLError();
+   ErrorLog ("rnom_nomaut","Procesar_rectif",ROLLBACK_ERR,"Error en ROLLBACK ");
+        msg_err_salida();
+        return TRUE;
+   }
+
+   /* Se inserta el error en errores_empresas_nomaut */
+   error= insertar_linea_error(emp_nomaut.empna_id, aniomes_error, error_mig );
+   if (error == TRUE) {
+      msg_err_salida();
+      return error;
+   }
+   strcpy(estado, "R");
+   error = Update_Emp_Nom(estado, v_id_envio, orden_validacion,
+                          emp_nomaut.empna_id);
+   if (error == TRUE) {
+      msg_err_salida();
+      return error;
+   }
+
+   if ( (error= efectuar_commit("rnom_nomaut", "Procesar_rectif",
+                        "Commit para insertar Error en Rectif.")) == TRUE)
+       return error;
+ }
+ else
+ {
+   if (estado_rect == RECT_NORMAL)
+   {
+     cant_mig++;
+     orden_validacion = ORDEN_NORMAL;
+     strcpy(estado, "G");
+   }
+   else
+   {
+     if (estado_rect == RECT_RETROACTIVA)
+     {
+        cant_mig++;
+        orden_validacion = ORDEN_RETROACTIVA;
+        strcpy(estado, "D");
+     }
+     else
+     {
+        if (estado_rect == RECT_SIN_EFECTO)
+        {
+           /* NO SE INCREMENTA cant_mig
+              Ver comentario en funcion Procesar_Baja_Retroactiva(,,)
+           */
+           ErrorLog ("rnom_nomaut","Procesar_rectif", UNDEFINED_ERR,
+                     " Error en Programa. Salio por Rectificativa sin efecto ");
+           msg_err_salida();
+           return TRUE;
+        }
+        else
+        {
+           ErrorLog ("rnom_nomaut","Procesar_rectif", UNDEFINED_ERR,
+                     " Error en Programa. Condicion no prevista ");
+           msg_err_salida();
+           return TRUE;
+
+        }
+     }
+   }
+
+       error = Update_Emp_Nom(estado, v_id_envio, orden_validacion,
+                        emp_nomaut.empna_id);
+       if (error == TRUE) {
+          msg_err_salida();
+          return error;
+       }
+
+       if ( (error= efectuar_commit("rnom_nomaut", "Procesar_rectif",
+                    "Commit para Update de Rectificativas")) == TRUE)
+           return error;
+ } /* if (error >= COD_ERR_INICIAL) */
+
+#ifdef DEPURACION
+ printf("UPDATE EMPNA_ID [%d]\n",emp_nomaut.empna_id);
+#endif
+
+  cant_a_mig++;
+} /* for */
+
+  EXEC SQL CLOSE c_rec_nomaut;
+  Informe_final(vector_errores, cant_mig, cant_a_mig, "RECTIFICATIVAS");
+
+return error;
+
+}/*FIN - Procesar_rectif*/
+
+
+/*==================================================================*/
+/* Function : Update_Emp_Nom                                        */
+/* Purpose  : Modifica la tupla de EMPRESAS_NOMAUT con el estado,   */
+/*            id_envio y orden_validacion recibidos por parámetro   */
+/*            En funcion del estado, decide que campos actualizar   */
+/*                                                                  */
+/* Returns  : TRUE:  Error en el proceso.                           */
+/*            FALSE: Todo bien                                      */
+/* Receives :                                                       */
+/*  type    Name           I/O     Description                      */
+/* ------  --------------  ---  ------------------------------------*/
+/* char*   estado           I   estado a grabar                     */
+/* long    v_id_envio       I   id_envio de la nomina generada OK   */
+/* long    orden_validacion I   diferenciador para nomina de lineas */
+/*                              que se van a Anular (x Baja Retro)  */
+/* long    empna_id         I   empna_id de la tupla a modificar    */
+/*==================================================================*/
+
+int Update_Emp_Nom(char * estado,
+                   long   v_id_envio,
+                   long   orden_validacion,
+                   long   empna_id)
+{
+ int error = FALSE;
+ char causa_err[100];
+
+  if (*estado == 'G')
+  {
+     EXEC SQL
+      UPDATE empresas_nomaut
+      SET estado = :estado,
+          id_envio = :v_id_envio,
+          fecha_ult_act = sysdate,
+          orden_validacion = :orden_validacion
+      WHERE ( empna_id = :empna_id );
+  }
+  else
+     if (*estado == 'D')
+     {
+        EXEC SQL
+         UPDATE empresas_nomaut
+         SET estado = :estado,
+             fecha_ult_act = sysdate,
+             orden_validacion = :orden_validacion
+         WHERE ( empna_id = :empna_id );
+     }
+     else
+     {
+        EXEC SQL
+          UPDATE empresas_nomaut
+          SET estado = :estado,
+              fecha_ult_act = sysdate
+          WHERE ( empna_id = :empna_id );
+     }
+
+
+  if ( SQLGetError() < SQL_OK ) {
+      sprintf(causa_err,"update ([%s]) empresas_nomaut EMPNA_ID[%ld]",
+              estado, empna_id);
+      ErrorLog ("rnom_nomaut"," Update_Emp_Nom ",UPDATE_ERR,causa_err);
+      error = TRUE;
+      return error;
+  }
+
+  return error;
+} /* FIN - Update_Emp_Nom */
+
+
+/*==================================================================*/
+/* Function : msg_err_salida                                        */
+/* Purpose  : Mensaje de Error                                      */
+/*                                                                  */
+/* Returns  : --------                                              */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/*   ---------  -----------  ---   ---------------------------------*/
+/*                                                                  */
+/*==================================================================*/
+
+void msg_err_salida()
+{
+   EXEC SQL ROLLBACK WORK RELEASE;
+   fprintf(stderr,"   HUBO ERROR. CONTACTE AL ANALISTA RESPONSABLE\n");
+}
+
+/*==================================================================*/
+/* Function : efectuar_commit                                       */
+/* Purpose  : Encapsular la tarea de Commit con el reporte del error*/
+/*                                                                  */
+/* Returns  : TRUE o FALSE                                          */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/*   ---------  -----------  ---   ---------------------------------*/
+/*                                                                  */
+/*==================================================================*/
+
+int efectuar_commit(char * modulo,
+                    char * func,
+                    char * desc_error )
+{
+  int error;
+
+  EXEC SQL COMMIT;
+  error= FALSE;
+
+  if (SQLGetError() != SQL_OK)
+  {
+     MostrarSQLError();
+     ErrorLog (modulo, func, COMMIT_ERR, desc_error);
+     error= TRUE;
+     msg_err_salida();
+  }
+
+  return error;
+}
+
+/*==================================================================*/
+/* Function : Inicializo_vector                                     */
+/* Purpose  : Inicializar en blanco el vector que va a contener los */
+/*            errores                                               */
+/*                                                                  */
+/* Returns  :                                                       */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/*   ---------  -----------  ---   ---------------------------------*/
+/*                                                                  */
+/*==================================================================*/
+
+void Inicializo_vector (TErrores vector_errores[])
+{
+  int i;
+
+  for (i = 0; i < MAX_ERRORES ;i++)
+  {
+    vector_errores[i].codigo=0;
+    vector_errores[i].descripcion[0]='\0';
+    vector_errores[i].cant_errores=0;
+  }
+
+}
+
+
+/*==================================================================*/
+/* Function : Insertar_cod_error                                    */
+/* Purpose  : Insertar los diferentes códigos de error existentes   */
+/*            con sus respectivas descrpiciones.                    */
+/*                                                                  */
+/* Returns  : TRUE o FALSE                                          */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/*   ---------  -----------  ---   ---------------------------------*/
+/*                                                                  */
+/*==================================================================*/
+
+int Insertar_cod_error (TErrores vector_errores[])
+{
+
+  int error=FALSE ;
+  char desc_err[31];
+  long cod_err = 0, error_inicial;
+
+  desc_err[0] = '\0';
+  error_inicial= COD_ERR_INICIAL;
+
+  EXEC SQL DECLARE c_codigos_error CURSOR FOR
+    SELECT
+          codigo,descripcion
+    FROM errores_rec
+    WHERE instancia ='B'
+      AND codigo >= :error_inicial
+      AND tipo = 'M'
+      AND funcion='GENERACION_NOMAUT'
+      AND fecha_desde <= sysdate
+      AND (fecha_hasta is null or fecha_hasta >= sysdate)
+              order by codigo ;
+
+  EXEC SQL OPEN c_codigos_error ;
+  if ( SQLGetError() != SQL_OK )
+  {
+      ErrorLog ("rnom_nomaut","Insertar_cod_error",OPEN_ERR,
+               "Error abriendo el cursor para insertar codigos de error");
+      error=TRUE ;
+      return error ;
+  };
+
+  for(;;) /* para cada tupla de errores_rec encontrada */
+  {
+      desc_err[0]='\0';
+      EXEC SQL
+        FETCH c_codigos_error
+        INTO :cod_err, :desc_err;
+      if ( SQLGetError() < SQL_OK )
+      {
+          ErrorLog ( "rnom_nomaut", " Insertar_cod_error ", FETCH_ERR,
+                    " Error haciendo fetch en cursor para insertar codigos de error " );
+          error = TRUE;
+          return error;
+      }
+
+      if ( SQLGetError() == NOT_FOUND )
+          break;
+
+      vector_errores[cod_err - COD_ERR_INICIAL].codigo= cod_err;
+      strcpy(vector_errores[cod_err - COD_ERR_INICIAL].descripcion, desc_err);
+      vector_errores[cod_err - COD_ERR_INICIAL].cant_errores= 0;
+
+      PoneNull(vector_errores[cod_err - COD_ERR_INICIAL].descripcion,30);
+  }
+
+  EXEC SQL CLOSE c_codigos_error ;
+
+  return error;
+}
+
+/*==================================================================*/
+/* Function : Informe_final                                         */
+/* Purpose  : Imprime en pantalla un resumen sencillo de los resul- */
+/*            tados del proceso.                                    */
+/*                                                                  */
+/* Returns  :                                                       */
+/* Receives :                                                       */
+/*  type        Name              I/O    Description                */
+/*   ---------  ----------------  ---  -----------------------------*/
+/* TErrores     vector_errores[]   I                                */
+/* long         cant_mig           I                                */
+/* long         cant_a_mig         I                                */
+/* char *       titulo             I                                */
+/*==================================================================*/
+
+void Informe_final(TErrores   vector_errores[],
+                   long       cant_mig,
+                   long       cant_a_mig,
+                   char     * titulo )
+{
+ int i;
+
+  /************************************************************************/
+  /*      RESUMEN DEL PROCESO                                             */
+  /************************************************************************/
+  printf("\n *********************** GENERACION DE NOMINAS AUTOMATICAS  **************\n");
+  printf("\n\n");
+  printf(" ***                                    \n");
+  printf(" *** RESUMEN DEL PROCESO - %s ***\n", titulo);
+  printf(" ---------------------------------------------------- \n");
+  printf("\n\n");
+  printf(" CANTIDAD DE EMPRESAS A GENERAR: [%d]\n",cant_a_mig);
+  printf("\n");
+
+  for (i = 0; i < MAX_ERRORES ;i++)
+   {
+    if (vector_errores[i].codigo > 0)
+       printf("ERROR %ld, %s: [%ld]\n",vector_errores[i].codigo,
+                vector_errores[i].descripcion, vector_errores[i].cant_errores);
+   }
+
+  printf("\n");
+  printf(" CANTIDAD DE EMPRESAS GENERADAS SIN ERROR: [%d]\n",cant_mig);
+  printf(" ================================================================= \n");
+  printf("\n");
+}
+
+/*==================================================================*/
+/* Function : Control_Parametros_Pgma                               */
+/* Purpose  : Controla la cantidad de parametros recibidos en el    */
+/*            Programa y que su tipo sea correcto.                  */
+/*                                                                  */
+/* Returns  : TRUE:  Error en el pasaje de parametros.              */
+/*            FALSE: Todo bien                                      */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/* ---------  -----------  ---   -----------------------------------*/
+/* int         cant_par                                             */
+/* char *      av[]                                                 */
+/* long *      out_aniomes_desde                                    */
+/* long *      out_id_desde                                         */
+/* long *      out_id_hasta                                         */
+/*==================================================================*/
+
+int Control_Parametros_Pgma(int cant_par, char * av[],
+                            long * out_aniomes_desde,
+                            long * out_id_desde,
+                            long * out_id_hasta)
+{
+ int  error= FALSE;
+
+ if ( cant_par != CANT_PARAM_EXE )  /* Deben ser 3 */
+ {
+    fprintf(stderr,"*** ERROR en el pasaje de Parametros al Programa ***\n");
+    fprintf(stderr,"Se deben pasar en orden los siguientes parametros:\n");
+    fprintf(stderr," AnioMes_Desde EmpnaId_Desde EmpnaId_Hasta \n");
+  ErrorLog ( "rnom_nomaut", "Control_Parametros_Pgma", UNDEFINED_ERR,
+       "Error en cantidad de parametros pasados al Programa");
+    return TRUE;
+ }
+
+ *out_aniomes_desde= atol(av[1]);
+ *out_id_desde= atol(av[2]);
+ *out_id_hasta= atol(av[3]);
+
+ if ( *out_id_desde == 0 || *out_id_hasta == 0 || *out_aniomes_desde == 0)
+ {
+    fprintf(stderr,"*** ERROR en el pasaje de Parametros al Programa ***\n");
+    fprintf(stderr,"Deben ser valores numericos\n");
+  ErrorLog ( "rnom_nomaut", "Control_Parametros_Pgma", UNDEFINED_ERR,
+       "El tipo de algun(os) parametros es incorrecto");
+    return TRUE;
+ }
+
+
+ return error;
+
+}
+/* FIN - Control_Parametros_Pgma */
+
+/*==================================================================*/
+/* Function : Generar_Nomina_Aportacion                             */
+/* Purpose  : Llama a las funciones de Generación de Nómina         */
+/*            Automática dependiendo de la aportación que se procese*/
+/*                                                                  */
+/* Returns  : TRUE:  Error en el pasaje de parametros.              */
+/*            FALSE: Todo bien                                      */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/*   ---------  -----------  ---   ---------------------------------*/
+/* TEmpresas_nomaut emp_nomaut I  Info. de la Empresa/Contrib a     */
+/*                                Generar                           */
+/* long*       pa_idenvio      O  Id de Envio generado para la Nomina*/
+/* int*        esta_justif    I/O Bandera que indica si todo el     */
+/*                                Período está justificado          */
+/* int*        paestado_rect  I/O estado_rect                       */
+/* long *      ames_error     O   AnioMes asociado al Error         */
+/*==================================================================*/
+
+int Generar_Nomina_Aportacion(TEmpresas_nomaut emp_nomaut,
+                              long * v_id_envio,
+                              int  * esta_justif,
+                              int  * paestado_rect,
+                              long * ames_error )
+{
+  int error= FALSE;
+  int esta_jus = 0, estado_rect = 0;
+  int aniomes_error = 0;
+
+  /* **************************************************************** */
+  /* * LLAMADO A GENERACION NOMINAS AUTOMATICAS PARA IC, SD Y RURAL * */
+  /* **************************************************************** */
+  *esta_justif= FALSE;
+  *ames_error= emp_nomaut.anio_mes_desde;
+
+  if (emp_nomaut.tit_cod_caja == INDUSTRIA_COMERCIO)
+  {
+    error= Genera_Datos_Nomaut_Ic(emp_nomaut, v_id_envio, &estado_rect);
+    if (error == TRUE)
+       return error;
+    *paestado_rect = estado_rect;
+  }
+  else
+  {
+    /* SSA 9191 y 9251 */
+    if (emp_nomaut.tit_cod_caja == SERV_DOMESTICO)
+    {
+       error= Genera_Datos_Nomaut_Sd(emp_nomaut, v_id_envio, &estado_rect);
+       if (error == TRUE)
+          return error;
+       *paestado_rect = estado_rect;
+    }
+    else
+    {
+    /* SSA  9249  */
+       if (emp_nomaut.tit_cod_caja == RURAL)
+       {
+          error= Genera_Datos_Nomaut_Ru(emp_nomaut, v_id_envio, &esta_jus, &aniomes_error);
+          if (error == TRUE)
+             return error;
+          *esta_justif= esta_jus;
+          *ames_error= aniomes_error;
+       }
+    }
+  }
+  return error;
+}
+
+/*===================================================================*/
+/* Function    : Fecha_Hora_Hoy                                      */
+/* Purpose     : Devuelve la fecha de hoy en formato AAAAMMDDHH24MISS*/
+/*               char * -- Fecha de hoy (AAAAMMDDHH24MISS)           */
+/* Returns     : FALSE = todo bien. TRUE = Error en B.D.             */
+/* Receives    :                                                     */
+/*    type        Name     I/O             Description               */
+/* ---------  -----------  ---   ----------------------------------- */
+/* char*      fecha_hoy     O                                        */
+/*===================================================================*/
+int Fecha_Hora_Hoy(char * out_fecha_hora_hoy)
+{
+  int error = FALSE;
+  char fecha_hora_hoy[LEN_FECHA+3];
+  short i_fecha_hora_hoy = -1;
+
+ fecha_hora_hoy[0]='\0';
+ EXEC SQL
+   SELECT to_char(sysdate,'YYYYMMDDHH24MISS')
+   INTO :fecha_hora_hoy:i_fecha_hora_hoy
+ FROM DUAL;
+
+ if (SQLGetError() != SQL_OK)
+ {
+     ErrorLog ("rnom_nomaut","Fecha_Hora_Hoy",SELECT_ERR,
+                "Error en obtener sysdate");
+    error = TRUE;
+    return error;
+ }
+
+ PoneNull(fecha_hora_hoy,LEN_FECHA+2);
+ printf ("FEcha LArga [%s]\n", fecha_hora_hoy);
+ strcpy(out_fecha_hora_hoy, fecha_hora_hoy);
+
+ return (error);
+
+}/* Fin - Fecha_Hora_Hoy */
+
+
+
+/*==================================================================*/
+/* Function : Control_Finalizacion_Ok                               */
+/* Purpose  : Controla que no se cumpla la condición de retoma, es  */
+/*            decir, que en Empresas_Nomaut no hayan quedado tuplas */
+/*            en estado = 'S'.                                      */
+/*                                                                  */
+/* Returns  : TRUE:  Error. Se cumple la condicion de retoma o hubo */
+/*                   error de B.D.                                  */
+/*            FALSE: Todo Normal.                                   */
+/* Receives :                                                       */
+/*  type        Name     I/O             Description                */
+/* ---------  -----------  ---   -----------------------------------*/
+/* long    AnioMesDesde     I                                       */
+/* long    Empna_Id_Desde   I                                       */
+/* long    Empna_IdHasta    I                                       */
+/*==================================================================*/
+int Control_Finalizacion_Ok(long AnioMesDesde,
+                            long Empna_IdDesde,
+                            long Empna_IdHasta)
+{
+ int  error= FALSE;
+ long faltan_procesar;
+ char causa_err[100];
+
+
+ faltan_procesar= 0;
+
+ EXEC SQL
+ SELECT Count(*)
+ INTO   :faltan_procesar
+ FROM   empresas_nomaut
+ WHERE
+        empna_id >= :Empna_IdDesde    AND
+        empna_id <= :Empna_IdHasta    AND
+        anio_mes_desde = :AnioMesDesde AND
+        estado = 'S'                   AND
+        (origen_migracion = 'O'
+        OR origen_migracion = 'D')     AND
+        id_envio IS NULL  ;
+
+  if ( SQLGetError() != SQL_OK )
+  {
+  ErrorLog ( "rnom_nomaut", "Control_Finalizacion_Ok", SELECT_ERR,
+       "Error en Count(*) sobre EMPRESAS_NOMAUT");
+  error = TRUE;
+  msg_err_salida();
+  return error;
+  }
+
+  if ( faltan_procesar != 0 )
+  {
+     sprintf(causa_err,"Quedan [%ld] tuplas SIN PROCESAR.", faltan_procesar);
+     ErrorLog ("rnom_nomaut","Control_Finalizacion_Ok", UNDEFINED_ERR, causa_err);
+     error= TRUE;
+     return error;
+  }
+
+ return error;
+
+}
+
+
+/*  EOF   */

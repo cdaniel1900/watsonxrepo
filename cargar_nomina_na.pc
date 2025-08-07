@@ -1,0 +1,398 @@
+/**********************************************************************/
+/*------------------- General Information ----------------------------*/
+/*                                                                    */
+/* Source File Name :                                                 */
+/* Project      : BPS                                                 */
+/* Module       : cargar_nomina.pc                                    */
+/* Release      : 1.0                                                 */
+/* Author       : Alex Klemenco                                       */
+/* Date         : Miercoles 3 de enero de 2000                        */
+/* Purpose      : SSA8990 - Modulo 3                                  */
+/*                                                                    */
+/* ------------------ Technical Information ------------------------- */
+/*                                                                    */
+/* PreCompiler      : Pro*C/C++: Release 2.2.4.0.0                    */
+/* Compiler         :                                                 */
+/*                                                                    */
+/* ------------------------ Contents -------------------------------- */
+/*                                                                    */
+/* ------------------------ History --------------------------------- */
+/*                                                                    */
+/* History of changes   : (SSAs)                                      */
+/*                                                                    */
+/*    Date    Author                  Description                     */
+/*  --------  --------------------    ------------------------------- */
+/*  03/01/01  Alex Klemenco            SSA8990 - Migración de nominas */
+/*                       automaticas.                   */
+/*                                        */
+/*                                                                    */
+/*                                                                    */
+/**********************************************************************/
+#include <stdio.h>
+#include <string.h>
+#include "bps_proc.h"
+#include "cargar_nomina_na.h"
+
+
+/*====================================================================*/
+/* Function   :Buscar_Datos_Empresa                                 */
+/* Purpose  : Busca los datos en empresas_ok                      */
+/*                                          */
+/* Returns  :  TRUE = hay error , FALSE = todo bien               */
+/* Receives   :                                                     */
+/*    type      Name           I/O      Description                   */
+/*   ---------  -------------  ---   ---------------------------------*/
+/*   long      pa_nro_int_emp    I      empresa a buscar              */
+/*   char      *pa_nombre_emp  I/O      nombre                        */
+/*   char      *pa_telefono    I/O      telefono                      */
+/*   short     *ipa_nombre_emp I/O      indicador nombre              */
+/*   short     *ipa_telefono   I/O      indicador telefono            */
+/*   short     *pa_encontrado  I/O      Retorna si encontro o no datos*/
+/*====================================================================*/
+
+int Buscar_Datos_Empresa(long    pa_nro_int_emp,
+                         int     pa_tit_cod_caja,
+                         long    pa_sec_nro_int_emp,
+                         char  * pa_nombre_emp,
+                         short * ipa_nombre_emp,
+                         char  * pa_telefono,
+                         short * ipa_telefono,
+                         short * pa_encontrado)
+{
+  int error=FALSE;
+  char xnombre_emp[51];
+  char xtelefono[21];
+  char causa_err[100];
+
+   xnombre_emp[0]='\0';
+   xtelefono[0]='\0';
+   causa_err[0]='\0';
+
+  if ((pa_tit_cod_caja == CONSTRUCCION)  && (pa_sec_nro_int_emp != -1))
+  {
+      EXEC SQL
+            SELECT NOMBRE_EMP, TELEFONO
+            INTO :xnombre_emp:ipa_nombre_emp, :xtelefono:ipa_telefono
+            FROM empresas_ok
+            WHERE :pa_sec_nro_int_emp=empresas_ok.nro_int_emp
+              AND rownum=1;
+      sprintf(causa_err, "Empresa [%ld]",pa_sec_nro_int_emp );
+  }
+  else
+  {
+      EXEC SQL
+            SELECT NOMBRE_EMP, TELEFONO
+            INTO :xnombre_emp:ipa_nombre_emp, :xtelefono:ipa_telefono
+            FROM empresas_ok
+            WHERE :pa_nro_int_emp=empresas_ok.nro_int_emp
+              AND rownum=1;
+      sprintf(causa_err, "Empresa [%ld]", pa_nro_int_emp);
+  }
+
+  if ( SQLGetError() < SQL_OK )
+  {
+      ErrorLog ( __FILE__, __FUNCTION__, SELECT_ERR, causa_err);
+      error = TRUE;
+      return error;
+  }
+
+  if ( SQLGetError() == NOT_FOUND )
+      *pa_encontrado=0;
+  else
+  {
+      *pa_encontrado=1;
+      PoneNull(xnombre_emp,50);
+      PoneNull(xtelefono,20);
+      strcpy(pa_nombre_emp,xnombre_emp);
+      strcpy(pa_telefono,xtelefono);
+  }
+
+  return error;
+} /*FIN - Buscar_Datos_Empresa*/
+
+
+/*======================================================================*/
+/* Function   :Buscar_Datos_Persona                                     */
+/* Purpose  : Busca los datos en personas                               */
+/*                                                                      */
+/* Returns  :  TRUE = hay error , FALSE = todo bien                     */
+/* Receives   :                                                         */
+/*  type        Name     I/O             Description                    */
+/*   ---------  -----------  ---   ------------------------------------ */
+/* long          pa_identificador I   identificador                     */
+/* TPersonas     *persona        I/O Esrtuct. para almacenar  los       */
+/*               datos de la persona                                    */
+/* TiPersonas    *ipersona       I/O  Indicadores                       */
+/* short         *pa_encontrado  I/O  Retorna si encontro o no datos    */
+/*======================================================================*/
+
+int Buscar_Datos_Persona(long         pa_identificador,
+                         TPersonas  * persona,
+                         TiPersonas * ipersona,
+                         short      * pa_encontrado)
+{
+  int error=FALSE;
+  char causa_err[100];
+
+  persona->apellido_1[0]='\0';
+  persona->apellido_2[0]='\0';
+  persona->nombre_1[0]='\0';
+  persona->nombre_2[0]='\0';
+  persona->fecha_nacimiento[0]='\0';
+
+  EXEC SQL
+      SELECT
+            APELLIDO_1,
+            APELLIDO_2,
+            NOMBRE_1,
+            NOMBRE_2,
+            to_char(FECHA_NACIMIENTO,'YYYYMMDD'),
+            SEXO,
+            NACIONALIDAD
+      INTO :persona:ipersona
+      FROM personas
+      WHERE :pa_identificador=PERSONAS.IDENTIFICADOR;
+
+  if ( SQLGetError() < SQL_OK ) {
+    sprintf(causa_err, "PersId [%ld]", pa_identificador);
+    ErrorLog ( "cargar_nomina", "Buscar_Datos_Persona", SELECT_ERR, causa_err);
+    error = TRUE;
+    return error;
+  }
+
+  if ( SQLGetError() == NOT_FOUND )
+      *pa_encontrado=0;
+  else
+  {
+    *pa_encontrado=1;
+    PoneNull(persona->apellido_1,30);
+    PoneNull(persona->apellido_2,30);
+    PoneNull(persona->nombre_1,30);
+    PoneNull(persona->nombre_2,30);
+    PoneNull(persona->fecha_nacimiento,LEN_FECHA);
+  }
+
+  return error;
+
+} /*FIN -Buscar_Datos_Persona */
+
+/*=================================================================*/
+/* Function   : Buscar_Documento_Persona                         */
+/* Purpose  : Busca los datos en documentos_de_personas        */
+/*                     */
+/* Returns  :  TRUE = hay error , FALSE = todo bien            */
+/* Receives   :                                                  */
+/*  type        Name     I/O             Description           */
+/*   ---------  -----------  ---   --------------------------------*/
+/*    long      pa_identificador I   Identificador para la busq.   */
+/*    TDocumento  *documento I/O     Esrtuct. para almacenar  los  */
+/*                               datos del documento           */
+/*    TiDocumento *idocumento  I/O   Indicadores                   */
+/*    short *   pa_encontrado  I/O   Retorna si encontro o no datos*/
+/*=================================================================*/
+
+int Buscar_Documento_Persona(long          pa_identificador,
+                             TDocumento  * documento,
+                             TiDocumento * idocumento,
+                             short       * pa_encontrado)
+{
+  int error=FALSE;
+  char causa_err[100];
+
+  documento->nro_documento[0]='\0';
+  documento->tipo_documento[0]='\0';
+
+  EXEC SQL
+      SELECT PAI_CODIGO,NRO_DOCUMENTO,TIPO_DOCUMENTO
+      INTO :documento:idocumento
+      FROM documentos_de_personas
+      WHERE  :pa_identificador=documentos_de_personas.pers_identificador
+        AND fecha_vigencia_hasta IS NULL;
+
+    if ( SQLGetError() < SQL_OK ) {
+       sprintf(causa_err, "PersId [%ld]", pa_identificador);
+  ErrorLog ( "cargar_nomina", " Buscar_Documento_Persona", SELECT_ERR,
+               causa_err );
+    error = TRUE;
+        return error;
+    }
+
+    if ( SQLGetError() == NOT_FOUND )
+    *pa_encontrado=0;
+  else
+  {
+    *pa_encontrado=1;
+      PoneNull(documento->nro_documento,16);
+      PoneNull(documento->tipo_documento,2);
+  }
+
+  return error;
+} /*FIN -Buscar_Documento_Persona */
+
+
+/*=================================================================*/
+/* Function   : Buscar_Pers_Identificador                        */
+/* Purpose  :                                                  */
+/*                           */
+/* Returns  :  TRUE = hay error , FALSE = todo bien            */
+/* Receives   :                                                  */
+/*  type        Name     I/O             Description           */
+/*   ---------  -----------  ---   --------------------------------*/
+/*=================================================================*/
+int Buscar_Pers_Identificador(char  * stipo_documento,
+                              long    spai_codigo,
+                              char  * snro_documento,
+                              long  * pa_identificador,
+                              short * pa_encontrado,
+                              char  * pnro_doc)
+{
+  int  error=FALSE;
+  char numero_documento[17];
+  long aux_ide;
+  char causa_err[100];
+
+  numero_documento[0]='\0';
+
+  EXEC SQL
+          SELECT PERS_IDENTIFICADOR, LTRIM(:snro_documento,'0')
+          INTO :aux_ide,:numero_documento
+          FROM documentos_de_personas
+          WHERE nro_documento= LTRIM(:snro_documento,'0')
+            AND pai_codigo=:spai_codigo
+            AND tipo_documento =:stipo_documento
+            AND fecha_vigencia_hasta IS NULL;
+
+  if ( SQLGetError() == TOOMANY_ROWS )
+    *pa_encontrado=2 ;
+  else
+  {
+    if ( SQLGetError() < SQL_OK )
+    {
+      sprintf(causa_err,"Doc[%s] TipoD[%s] Origen[%ld]", snro_documento,
+              stipo_documento, spai_codigo );
+      ErrorLog("cargar_nomina"," Buscar_Pers_identificador",SELECT_ERR,
+                causa_err);
+      error = TRUE;
+    }
+    else
+    {
+      if ( SQLGetError() == NOT_FOUND )
+           *pa_encontrado=0;
+      else
+      {
+          *pa_encontrado=1;
+          *pa_identificador=aux_ide;
+          PoneNull(numero_documento,16);
+          strcpy(pnro_doc, numero_documento);
+      }
+    }
+  }
+  return error;
+
+} /*FIN -Buscar_Pers_Identificador*/
+
+/*=================================================================*/
+/* Function   : Buscar_ Datos_Emp_Obras                          */
+/* Purpose  :                                                  */
+/*                           */
+/* Returns  :  TRUE = hay error , FALSE = todo bien            */
+/* Receives   :                                                  */
+/*  type        Name     I/O     Description                   */
+/*   ---------  -----------  ---   --------------------------------*/
+/*   long      pa_nro_int_emp    I   empresa a buscar              */
+/*   char      *pa_nombre_emp  I/O   nombre                        */
+/*   char      *pa_telefono    I/O   telefono                      */
+/*   short     *ipa_nombre_emp I/O   indicador nombre              */
+/*   short     *ipa_telefono   I/O   indicador telefono            */
+/*   short     *pa_encontrado  I/O   Retorna si encontro o no datos*/
+/*=================================================================*/
+
+int Buscar_Datos_Emp_Obras(long   pa_nro_int_emp,
+                           long   pa_sec_nro_int_emp,
+                           char * pa_nro_obra,
+                           int    pa_cod_caja,
+                           long * pa_ramo)
+{
+   int error=FALSE;
+   long aux_ramo;
+
+   if ((pa_cod_caja == CONSTRUCCION)  && (pa_sec_nro_int_emp != -1))
+   {
+
+   EXEC SQL  SELECT
+    RAMO
+  INTO :aux_ramo
+  FROM  t_emp_obras
+  WHERE NRO_INT_EMP=:pa_sec_nro_int_emp  AND NRO_OBRA=:pa_nro_obra  AND                                 COD_CAJA=:pa_cod_caja and rownum=1;
+
+   }
+   else
+   {
+   EXEC SQL  SELECT
+    RAMO
+  INTO :aux_ramo
+  FROM  t_emp_obras
+  WHERE NRO_INT_EMP=:pa_nro_int_emp  AND NRO_OBRA=:pa_nro_obra  AND                                COD_CAJA=:pa_cod_caja and rownum=1;
+   }
+   if ( SQLGetError() < SQL_OK )
+   {
+  ErrorLog ( "carga_nomina", " Buscar_Datos_Emp_Obras ", SELECT_ERR,
+       " Error en select en T_EMP_OBRAS");
+    error = TRUE;
+   }
+   else
+   {
+         if ( SQLGetError() == NOT_FOUND )
+         {
+      *pa_ramo=-1;
+         }
+   else
+   {
+    *pa_ramo=aux_ramo;
+   }
+   } /* if */
+
+  return error;
+
+} /*FIN - Buscar_Datos_Emp_Obras*/
+
+/*==================================================================*/
+/* Function   : insertar_linea_error                              */
+/* Purpose  : Inserta registro en  errores_empresas_migracion   */
+/* Returns  : error                                         */
+/* Receives   :                                                   */
+/*  type                Name          I/O       Description       */
+/*   ---------          -----------   ---    --------------------   */
+/*    long              v_empmig_id    I         empresa a migrar   */
+/*    long      anio_mes       I   anio mes desde     */
+/*     int              codigo         I         codigo de error    */
+/*                                                      */
+/*==================================================================*/
+
+int insertar_linea_error(long v_empna_id,
+                         int  anio_mes,
+                         int  codigo )
+{
+
+ int error = FALSE;
+ char causa_err[100];
+
+ EXEC SQL INSERT INTO errores_empresas_nomaut
+ (empna_id, anio_mes, cod_error)
+  VALUES (:v_empna_id,:anio_mes,:codigo);
+
+   if (SQLGetError() != SQL_OK)
+   {
+     MostrarSQLError();
+     sprintf(causa_err, "EmpnaId [%ld] Anio_mes [%ld] Codigo [%d]",
+                         v_empna_id,anio_mes,codigo);
+     ErrorLog ("cargar_nomina","insertar_linea_error",INSERT_ERR,causa_err);
+     error= TRUE;
+   } /* if */
+
+ return error;
+
+} /* FIN -  insertar_linea_error*/
+
+
+/* EOF */
